@@ -1715,6 +1715,7 @@ except Exception as e:
               ai_preview: !!details.ai_preview,
               at: details.at,
               width: details.width, height: details.height,
+              letterbox_top: Number(details.letterbox_top)||0, letterbox_bottom:Number(details.letterbox_bottom)||0,
               image_data: 'data:image/jpeg;base64,' + bytes.toString('base64'),
               before_image_data: (() => {
                 const before = path.join(directory, id + '_before.jpg');

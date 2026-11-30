@@ -283,10 +283,10 @@
           <button type="button" class="caption-option" data-style="red"><strong style="color:#ff5e63">Красный</strong><small>Драма</small></button>
           <button type="button" class="caption-option" data-style="purple"><strong style="color:#c4a0ff">Лавандовый</strong><small>Мягкий цвет</small></button>
           <button type="button" class="caption-option" data-style="outline"><strong style="color:#ffffff">Белый контур</strong><small>Сильная обводка</small></button>
-          <button type="button" class="caption-option" data-style="news"><strong style="color:#ffffff">Новости</strong><small>Белая подложка</small></button>
+          <button type="button" class="caption-option" data-style="news"><strong style="color:#ffffff">Новости</strong><small>Контрастная подложка</small></button>
           <button type="button" class="caption-option" data-style="poster"><strong style="color:#fff0c8">Постер</strong><small>Крупный заголовок</small></button>
           <button type="button" class="caption-option" data-style="serif"><strong style="color:#fff4df">Классика</strong><small>Кино · засечки</small></button>
-          <button type="button" class="caption-option" data-style="comic"><strong style="color:#fff26e">Комикс</strong><small>Жёлтый контур</small></button>
+          <button type="button" class="caption-option" data-style="comic"><strong style="color:#fff26e">Комикс</strong><small>Жёлтый текст</small></button>
           <button type="button" class="caption-option" data-style="pop"><strong style="color:#ffffff">Pop</strong><small>Появление с масштабом</small></button>
           <button type="button" class="caption-option" data-style="karaoke_orange"><strong style="color:#ff9c46">Караоке · янтарь</strong><small>По словам</small></button>
           <button type="button" class="caption-option" data-style="karaoke_mint"><strong style="color:#8dffc0">Караоке · мята</strong><small>По словам</small></button>
@@ -435,7 +435,7 @@
         <div style="margin-top:14px"><label for="renderSpeed">Скорость рендера</label><select id="renderSpeed"><option value="turbo" selected>Турбо · NVENC + ускоренная интерполяция</option><option value="quality">Максимальное качество · точная интерполяция</option></select><p class="hint">Турбо использует GPU при наличии NVENC и более быстрый расчёт движения. Разрешение и выбранный FPS сохраняются.</p></div>
         <div class="fieldset" style="margin-top:16px">
           <label class="toggle"><input id="blurBackground" type="checkbox"> Размытый фон · удалять чёрные полосы исходника</label>
-          <div><label for="canvasRatio">Формат итогового холста</label><select id="canvasRatio" disabled><option value="9:16">9:16 · Reels / Shorts</option><option value="5:4">5:4</option><option value="4:5">4:5</option><option value="1:1">1:1</option><option value="16:9">16:9</option></select></div>
+          <div><label for="canvasRatio">Формат итогового холста</label><select id="canvasRatio" disabled><option value="same" selected>Как основной формат</option><option value="9:16">9:16 · Reels / Shorts</option><option value="5:4">5:4</option><option value="4:5">4:5</option><option value="1:1">1:1</option><option value="16:9">16:9</option></select></div>
           <div><label for="letterboxTrim">Убрать полосы исходника</label><select id="letterboxTrim" disabled><option value="auto" selected>Автоматически</option><option value="0">0% · не обрезать</option><option value="8">8% сверху и снизу</option><option value="10">10% сверху и снизу</option><option value="12">12% сверху и снизу</option><option value="13">13% сверху и снизу</option><option value="15">15% сверху и снизу</option><option value="18">18% сверху и снизу</option><option value="20">20% сверху и снизу</option><option value="24">24% сверху и снизу</option></select></div>
           <div><label for="blurStrength">Размытие: <span id="blurStrengthValue">35</span></label><input id="blurStrength" type="range" min="1" max="80" value="35" disabled></div>
         </div>
@@ -687,7 +687,7 @@ function timestamp(text){
   return parts.reduce((a,b)=>a*60+b,0);
 }
 function updateSize(){
-  const size=Number($('size').value), ratio=$('blurBackground').checked?$('canvasRatio').value:$('ratio').value;
+  const size=Number($('size').value), ratio=$('blurBackground').checked&&$('canvasRatio').value!=='same'?$('canvasRatio').value:$('ratio').value;
   const dims={'9:16':[1080,1920],'4:5':[1080,1350],'5:4':[1350,1080],'1:1':[1080,1080],
     '3:4':[1080,1440],'2:3':[1080,1620],'4:3':[1440,1080],'16:9':[1920,1080],'21:9':[2520,1080],
     '3:2':[1620,1080],'5:3':[1800,1080],'2:1':[2160,1080],'9:21':[1080,2520]}[ratio];
@@ -924,6 +924,7 @@ async function loadFilmPreview(){
           ? 'Лицо обнаружено. '
           : 'Лицо на этом кадре не обнаружено — обрезка по центру. ')
         : 'Обрезка по центру. ')+
+      (payload.blur_background?'Полосы: '+(result.letterbox_top||0)+' / '+(result.letterbox_bottom||0)+' px. ':'')+
       'Фильтры FFmpeg применены. '+
       'Субтитры на JPG — пример оформления.');
   }catch(err){
@@ -993,7 +994,7 @@ function setAllMoments(checked){
 $('selectAllMoments').onclick=()=>setAllMoments(true);
 $('clearMoments').onclick=()=>setAllMoments(false);
 function blurSettings(){
-  return {blur_background:$('blurBackground').checked,canvas_ratio:$('canvasRatio').value,letterbox_trim:$('letterboxTrim').value,blur_strength:Number($('blurStrength').value)};
+  return {blur_background:$('blurBackground').checked,canvas_ratio:$('canvasRatio').value==='same'?$('ratio').value:$('canvasRatio').value,letterbox_trim:$('letterboxTrim').value,blur_strength:Number($('blurStrength').value)};
 }
 for(const id of ['blurBackground','canvasRatio','blurStrength','letterboxTrim']){
   $(id).addEventListener('change',()=>{

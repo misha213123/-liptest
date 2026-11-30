@@ -576,11 +576,15 @@ def blur_canvas_filter(iw, ih, w, h, strength=35):
     """Fit the sharp frame inside a canvas; fill only margins with blurred video."""
     fw, fh = fit_frame(iw, ih, w, h)
     sigma = max(1, min(80, int(strength)))
-    zw, zh = int(w * 1.10 / 2) * 2, int(h * 1.10 / 2) * 2
+    # Blurred pixels have no fine detail. Process the background at quarter
+    # size for speed, then upscale it; the sharp foreground stays full size.
+    bw, bh = max(2, int(w / 8) * 2), max(2, int(h / 8) * 2)
+    zw, zh = max(bw, int(bw * 1.10 / 2) * 2), max(bh, int(bh * 1.10 / 2) * 2)
     return (
         f"split=2[background][foreground];"
         f"[background]scale={zw}:{zh}:force_original_aspect_ratio=increase:"
-        f"force_divisible_by=2,crop={w}:{h},gblur=sigma={sigma},setsar=1[bg];"
+        f"force_divisible_by=2,crop={bw}:{bh},gblur=sigma={max(.25,sigma/4):.2f},"
+        f"scale={w}:{h}:flags=bicubic,setsar=1[bg];"
         f"[foreground]scale={fw}:{fh}:flags=lanczos,setsar=1[fg];"
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p"
     )
