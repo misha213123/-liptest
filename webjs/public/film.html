@@ -653,7 +653,6 @@ function refreshImageLabels(){
   for(const id of ['removeGrain','removeBlur'])$(id+'Val').textContent=$(id).value+'%';
 }
 function applySmoothVividPreset(showMessage=true){
-  $('size').value='2160';
   $('fps').value='60';
   $('saturation').value=1.29;
   $('contrast').value=1.19;
@@ -662,7 +661,7 @@ function applySmoothVividPreset(showMessage=true){
   refreshImageLabels();
   updateSize();
   scheduleFilmPreview();
-  if(showMessage)status('renderStatus','Пресет включён: 4K-апскейл, плавные 60 FPS, яркий цвет и очистка без AI. Для ускорения можно выбрать 1080p.');
+  if(showMessage)status('renderStatus','Пресет включён: выбранное разрешение сохранено, плавные 60 FPS, яркий цвет и очистка без AI.');
 }
 $('smoothPresetBtn').onclick=()=>applySmoothVividPreset();
 for(const id of ['saturation','contrast','removeGrain','removeBlur']){

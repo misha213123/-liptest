@@ -124,20 +124,77 @@ def encode_with_progress(command: list[str], duration: float, timeout: int = 108
 
 
 _NVENC_READY = None
+_NVENC_BINARY = None
+
+
+def _probe_nvenc(binary):
+    run([str(binary), "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+         "-i", "color=c=black:s=320x240:r=25", "-frames:v", "2",
+         "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr",
+         "-cq", "16", "-b:v", "0", "-f", "null", "-"], timeout=25)
+
+
+def _compatible_ffmpeg():
+    """Private, checksum-verified Windows fallback; do not replace system FFmpeg."""
+    import shutil
+    import tempfile
+    import zipfile
+    from urllib.request import urlopen, Request
+    folder = OUT / "film_tools" / "ffmpeg-8.0.1"
+    exe = folder / "ffmpeg.exe"
+    if exe.is_file():
+        return exe
+    folder.mkdir(parents=True, exist_ok=True)
+    url = ("https://github.com/GyanD/codexffmpeg/releases/download/"
+           "8.0.1/ffmpeg-8.0.1-full_build.zip")
+    expected = "467cde100a47ed4b03a897988aeb4a296890c1e2b2d2864204657d002bc5fb90"
+    print("[gpu] One-time download of compatible FFmpeg 8.0.1; checking SHA256.", flush=True)
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        archive = Path(temp) / "ffmpeg.zip"
+        digest = hashlib.sha256()
+        total = 0
+        with urlopen(Request(url, headers={"User-Agent": "AutoClipper"}), timeout=60) as response, archive.open("wb") as file:
+            while True:
+                block = response.read(1024 * 1024)
+                if not block:
+                    break
+                total += len(block)
+                if total > 350 * 1024 * 1024:
+                    raise RuntimeError("FFmpeg archive exceeded size limit.")
+                digest.update(block)
+                file.write(block)
+        if digest.hexdigest() != expected:
+            raise RuntimeError("FFmpeg archive SHA256 mismatch.")
+        with zipfile.ZipFile(archive) as bundle:
+            member = next(name for name in bundle.namelist() if name.endswith("/bin/ffmpeg.exe"))
+            unpacked = Path(temp) / "ffmpeg.exe"
+            with bundle.open(member) as src, unpacked.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            _probe_nvenc(unpacked)
+            unpacked.replace(exe)
+    return exe
 
 
 def nvenc_ready():
-    global _NVENC_READY
+    global _NVENC_READY, _NVENC_BINARY
     if _NVENC_READY is None:
         try:
-            run([FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                 "-i", "color=c=black:s=320x240:r=25", "-frames:v", "2",
-                 "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr",
-                 "-cq", "16", "-b:v", "0", "-f", "null", "-"], timeout=25)
+            _probe_nvenc(FFMPEG)
+            _NVENC_BINARY = FFMPEG
             _NVENC_READY = True
         except Exception as exc:
             _NVENC_READY = False
-            print("[gpu] NVENC unavailable; CPU fallback: " + str(exc)[:200], flush=True)
+            if os.name == "nt" and "required nvenc api version" in str(exc).lower():
+                try:
+                    candidate = _compatible_ffmpeg()
+                    _probe_nvenc(candidate)
+                    _NVENC_BINARY = str(candidate)
+                    _NVENC_READY = True
+                    print("[gpu] Compatible FFmpeg 8.0.1 NVENC probe succeeded.", flush=True)
+                except Exception as fallback_error:
+                    print("[gpu] Compatible encoder unavailable: " + str(fallback_error)[:350], flush=True)
+            if not _NVENC_READY:
+                print("[gpu] NVENC unavailable; CPU fallback: " + str(exc)[:400], flush=True)
     return _NVENC_READY
 
 
@@ -150,6 +207,7 @@ def encode_accelerated(command, duration, *, turbo=True, **kwargs):
     if not nvenc_ready():
         return encode_with_progress(cpu, duration, **kwargs)
     gpu = list(command)
+    gpu[0] = _NVENC_BINARY or FFMPEG
     crf = gpu[gpu.index("-crf")+1] if "-crf" in gpu else "16"
     for flag in ("-c:v", "-preset", "-crf", "-threads:v", "-x264-params"):
         if flag in gpu:
