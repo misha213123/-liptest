@@ -1,0 +1,139 @@
+"""Create an actual preview frame from an imported Film Studio video.
+
+This is a local 1-frame FFmpeg preview, NOT an AI/Video2X enhancement.
+The browser draws a sample caption on top for instant template previews.
+"""
+from __future__ import annotations
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from film_render import (
+    INPUT_DIR, FFMPEG, ROOT, _track_centres, probe, run, sec,
+    blur_canvas_dimensions, blur_canvas_filter,
+)
+from core.streamer_export import ASPECT_PRESETS
+from film_filters import color_filters, clean_hd_filters
+from film_beauty import process_preview_image
+from film_ai_detail import restore_preview_frame, ai_source_dimensions
+
+
+def render_preview(job: dict, output: Path) -> dict:
+    input_id = str(job.get("input_id") or "")
+    if not re.fullmatch(r"[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)", input_id):
+        raise ValueError("Предпросмотр доступен для импортированного файла.")
+    source = INPUT_DIR / input_id
+    if not source.is_file():
+        raise ValueError("Исходный файл не найден. Импортируй видео заново.")
+    dims = probe(source)
+    ratio = str(job.get("ratio") or "9:16")
+    if ratio not in ASPECT_PRESETS:
+        raise ValueError("Неизвестный формат.")
+    bx, by = ASPECT_PRESETS[ratio]
+    iw, ih = dims["width"], dims["height"]
+    crop_w = min(iw, int(ih * bx / by))
+    crop_h = min(ih, int(iw * by / bx))
+    crop_w = max(2, crop_w - crop_w % 2)
+    crop_h = max(2, crop_h - crop_h % 2)
+    start = sec(job.get("start", 0))
+    end = sec(job.get("end", start + 5))
+    if start < 0 or end <= start:
+        raise ValueError("Укажи правильный диапазон времени.")
+    if dims["duration"] and start >= dims["duration"]:
+        raise ValueError("Таймкод вне видео.")
+    try:
+        position = float(job.get("preview_position", 50))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Позиция кадра должна быть от 0 до 100%.") from exc
+    if not 0 <= position <= 100:
+        raise ValueError("Позиция кадра должна быть от 0 до 100%.")
+    # Use the middle of the selected scene rather than its opening seconds:
+    # those often contain a black cut or transition.
+    frame_time = start + (end - start) * position / 100.0
+    if dims["duration"]:
+        frame_time = min(frame_time, max(0, dims["duration"] - 0.12))
+    frame_time = max(0, frame_time)
+    center_x, center_y = iw / 2, ih / 2
+    detected = False
+    if bool(job.get("face_tracking", True)):
+        track_start = max(0, frame_time - 0.65)
+        points = _track_centres(
+            source, track_start, max(.05, frame_time - track_start),
+            iw, ih, str(job.get("face_focus") or "auto"),
+        )
+        if points:
+            detected = True
+            # Last sampled point corresponds to the requested preview moment,
+            # not the beginning of the tracking window.
+            center_x = points[-1][1]
+            center_y = points[-1][2]
+        # This does not claim a face if Haar returned only fallback positions.
+        # The full render logs the actual number of faces detected.
+    x = min(iw - crop_w, max(0, round(center_x - crop_w / 2)))
+    y = min(ih - crop_h, max(0, round(center_y - crop_h / 2)))
+    # Keep the preview at native crop detail (up to 1080 px wide); the browser
+    # scales it for display, but never receives the old 360 px thumbnail.
+    w = min(1080, max(2, crop_w - crop_w % 2))
+    h = max(2, int(round(w * by / bx / 2) * 2))
+    detail_strength = float(job.get("ai_detail_strength", 100))
+    neural_preview = job.get("ai_detail_preview", False) is True and detail_strength > 0
+    if neural_preview:
+        w, h = ai_source_dimensions(crop_w, crop_h)
+    base_filters = [f"crop={crop_w}:{crop_h}:{x}:{y}", f"scale={w}:{h}:flags=lanczos"]
+    if job.get("clean_hd") is True:
+        clean_pre, clean_post = clean_hd_filters(job)
+        enhanced_filters = [base_filters[0], *clean_pre, base_filters[1], *clean_post]
+    else:
+        enhanced_filters = base_filters + color_filters(job, preview=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    before = output.with_name(output.stem + "_before.jpg")
+    for filename, filters in ((before, base_filters), (output, enhanced_filters)):
+        run([
+            FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+            "-ss", str(frame_time), "-i", str(source), "-frames:v", "1",
+            "-vf", ",".join(filters), "-q:v", "2", str(filename)
+        ], timeout=75)
+        if not filename.exists() or filename.stat().st_size < 500:
+            raise RuntimeError("FFmpeg не смог сформировать миниатюру.")
+    # Reuse the real pixel processor on preview, never fake it with CSS.
+    beauty = process_preview_image(output, job, ROOT / "output" / "film_models")
+    if neural_preview:
+        # Show the AI result at the actual 1080p export dimensions instead
+        # of throwing away restored detail by shrinking to the source size.
+        w, h = bx + bx % 2, by + by % 2
+        restore_preview_frame(
+            output, FFMPEG, w, h,
+            model=str(job.get("ai_detail_model") or "realesrgan-x4plus"),
+            tile=int(job.get("ai_detail_tile", 64)),
+            strength=float(job.get("ai_detail_strength", 100)),
+            speed=str(job.get("ai_detail_speed") or "balanced"),
+        )
+    if job.get("blur_background") is True:
+        canvas_w, canvas_h = blur_canvas_dimensions(str(job.get("canvas_ratio") or "9:16"), 1080)
+        for filename in (before, output):
+            info = probe(filename)
+            if (info["width"], info["height"]) != (canvas_w, canvas_h):
+                tmp = filename.with_name(filename.stem + "_canvas.jpg")
+                graph = blur_canvas_filter(info["width"], info["height"], canvas_w, canvas_h,
+                                           job.get("blur_strength", 35))
+                run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+                     "-i", str(filename), "-vf", graph, "-frames:v", "1",
+                     "-q:v", "2", str(tmp)], timeout=75)
+                tmp.replace(filename)
+        w, h = canvas_w, canvas_h
+    return {"ok": True, "width": w, "height": h,
+            "beauty": beauty, "ai_preview": neural_preview,
+            "ai_detail_strength": detail_strength,
+            "at": round(frame_time, 3), "face_detected": detected,
+            "source_width": iw, "source_height": ih,
+            "crop_width": crop_w, "crop_height": crop_h}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: film_preview.py job.json output.jpg")
+    payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    result = render_preview(payload, Path(sys.argv[2]))
+    print(json.dumps(result, ensure_ascii=False))

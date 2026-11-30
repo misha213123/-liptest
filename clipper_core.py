@@ -110,6 +110,7 @@ class AutoClipperCore(SubtitleGeneratorMixin, DownloadMixin, TranscribeMixin, Hi
         face_tracking_mode: str = "opencv",
         portrait_mode: str = "crop",
         subtitle_style: str = "pop",
+        subtitle_settings: dict = None,
         aspect_ratio: str = "9:16",
         mediapipe_settings: dict = None,
         ai_providers: dict = None,
@@ -190,6 +191,19 @@ class AutoClipperCore(SubtitleGeneratorMixin, DownloadMixin, TranscribeMixin, Hi
         self.face_tracking_mode = face_tracking_mode
         self.portrait_mode = portrait_mode
         self.subtitle_style = subtitle_style
+        self.subtitle_settings = subtitle_settings or {
+            "font_size": 50,
+            "position_y_pct": 0.78,
+            "safe_margin": 72,
+            "max_words": 3,
+            "max_chars": 24,
+            "outline": 3,
+            "shadow": 1,
+            "text_color": "#FFFFFF",
+            "highlight_color": "#00E5FF",
+            "font_name": "Arial",
+            "lead_seconds": 0.22,
+        }
         self.aspect_ratio = aspect_ratio
         self.mediapipe_settings = mediapipe_settings or {
             "lip_activity_threshold": 0.08,
@@ -197,7 +211,11 @@ class AutoClipperCore(SubtitleGeneratorMixin, DownloadMixin, TranscribeMixin, Hi
             "min_shot_duration": 45,
             "center_weight": 0.15,
             "smooth_follow": False,
-            "pan_speed_limit": 1.8
+            "pan_speed_limit": 1.8,
+            "speaker_dead_zone": 0.18,
+            "speaker_switch_confirm": 4,
+            "speaker_score_ratio": 1.65,
+            "speaker_switch_cooldown": 0.80
         }
         
         # Professional video editing features (loaded from config)
@@ -273,7 +291,7 @@ class AutoClipperCore(SubtitleGeneratorMixin, DownloadMixin, TranscribeMixin, Hi
     # We detect these signatures, swap the GPU encoder args inside the
     # command for plain libx264 (CPU), and retry once. Subsequent calls in
     # the same session also fall back to CPU automatically.
-    _CPU_FALLBACK_ARGS = ['-c:v', 'libx264', '-preset', 'superfast', '-crf', '18']
+    _CPU_FALLBACK_ARGS = ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-threads', '0']
 
     _GPU_ENCODER_NAMES = (
         'h264_nvenc', 'hevc_nvenc',

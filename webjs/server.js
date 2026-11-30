@@ -6,26 +6,32 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { spawn } = require('child_process');
+const filmDownloads = require('./film_downloads');
 
 const ROOT = path.resolve(__dirname, '..');
 const SESSIONS = path.join(ROOT, 'output', 'sessions');
 const PUBLIC = path.join(__dirname, 'public');
 const PORT = process.env.PORT || 3000;
 const isWin = process.platform === 'win32';
-// Resolve Python at startup: env override first, else probe candidates for a
-// working Python 3 with cv2 (the pipeline's hard dependency). This keeps the
-// server runnable on Windows, macOS, and Linux without per-machine edits.
+// Use the project virtual environment before global Python.
+// A system Python can have cv2 but lack yt_dlp, breaking preview/AI jobs.
 const { execFileSync } = require('child_process');
 function resolvePy() {
   if (process.env.CLIPPER_PY) return process.env.CLIPPER_PY;
-  const cands = isWin ? ['py', 'python', 'python3'] : ['/usr/bin/python3', 'python3', 'python'];
+  const venvPy = path.join(ROOT, '.venv', isWin ? 'Scripts/python.exe' : 'bin/python');
+  const cands = [
+    ...(fs.existsSync(venvPy) ? [venvPy] : []),
+    ...(isWin ? ['py', 'python', 'python3'] : ['/usr/bin/python3', 'python3', 'python']),
+  ];
   for (const c of cands) {
     try {
-      execFileSync(c, ['-c', 'import cv2, sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)'], { stdio: 'ignore' });
+      execFileSync(c, ['-c', 'import cv2, yt_dlp, sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)'], { stdio: 'ignore', timeout: 20000 });
       return c;
     } catch {}
   }
-  return cands[0]; // fallback: let the script surface the real error
+  // Prefer the local venv even when dependencies are missing, so the startup
+  // error refers to that environment instead of silently using another Python.
+  return cands[0];
 }
 const PY = resolvePy();
 
@@ -46,6 +52,8 @@ const FFMPEG = (() => {
 // only flushes when the ~8KB buffer fills -- so long steps (e.g. local Whisper
 // transcription) appear "stuck" at a stale percentage until the process exits.
 process.env.PYTHONUNBUFFERED = '1';
+process.env.PYTHONUTF8 = '1';
+process.env.PYTHONIOENCODING = 'utf-8';
 
 // --- Auth: password login (cookie HMAC) ---
 const COOKIE_NAME = 'clipper_auth';
@@ -163,6 +171,37 @@ let CREATE_JOB = null;
 const PROCESS_JOBS = new Map();
 const REFIND_JOBS = new Map();
 let TRANS_JOB = null;
+let STREAMER_PREVIEW_JOB = null;
+let STREAMER_HIGHLIGHT_PREVIEW_JOB = null;
+let STREAMER_ANALYZE_JOB = null;
+let STREAMER_RENDER_JOB = null;
+let FILM_RENDER_JOB = null;
+let FILM_HIGHLIGHTS_JOB = null;
+let FILM_PREVIEW_BUSY = false;
+let FILM_DETAIL_INSTALLING = false;
+
+// Film Studio uses Python -> FFmpeg -> Video2X subprocesses. Killing only
+// Python on Windows leaves the heavy Vulkan child running after Ctrl+C.
+function stopFilmProcessTree(job) {
+  if (!job || job.code !== undefined || !job.proc || !job.proc.pid) return false;
+  job.cancelled = true;
+  const pid = String(job.proc.pid);
+  try {
+    if (isWin) {
+      // /T: include descendants, /F: terminate the entire render process tree
+      // and release GPU memory (unlike job.proc.kill() alone).
+      execFileSync('taskkill', ['/PID', pid, '/T', '/F'], {
+        timeout: 15000, stdio: 'ignore', windowsHide: true
+      });
+    } else {
+      try { process.kill(-job.proc.pid, 'SIGTERM'); }
+      catch { job.proc.kill('SIGTERM'); }
+    }
+  } catch (error) {
+    try { job.proc.kill('SIGKILL'); } catch {}
+  }
+  return true;
+}
 // job story clip & facebook upload
 let STORY_JOBS = new Map(); // key "run" -> job (biar /api/tasks legible)
 const FB_JOBS = new Map();  // key "run" -> job
@@ -400,8 +439,12 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const p = u.pathname;
   try {
-    // --- public routes (no auth) ---
-    // login page & root are served as static files (handled below)
+    // --- public routes (auth is disabled) ---
+    // Old login URL now redirects straight to the app.
+    if (p === '/login.html') {
+      res.writeHead(302, { Location: '/' });
+      return res.end();
+    }
     // auth endpoint
     if (p === '/api/auth/login' && req.method === 'POST') {
       const ip = req.connection.remoteAddress || 'unknown';
@@ -450,26 +493,106 @@ const server = http.createServer((req, res) => {
       return sendFile(req, res, fp, false);
     }
 
-    // --- Auth middleware ---
-    const isLocal = isLocalRequest(req);
-    const cookie = getCookie(req.headers.cookie);
-    const authUser = !isLocal && cookie[COOKIE_NAME] ? checkToken(cookie[COOKIE_NAME]) : null;
-    const isAuthenticated = isLocal || !!authUser;
-    if (!isAuthenticated && p !== '/login.html') {
-      const ext = path.extname(p);
-      const isApi = p.startsWith('/api/');
-      const isHtml = !ext || ext === '.html';
-      if (isApi) return json(res, 401, { error: 'unauthorized' });
-      if (isHtml) { res.writeHead(302, { Location: '/login.html' }); return res.end(); }
+    // --- Auth disabled: this RunPod web UI is intentionally open ---
+    // Keep /api/me for frontend compatibility, but always expose the local admin identity.
+    if (p === '/api/me') {
+      return json(res, 200, { id: 'local', name: 'admin' });
+    }
+    // Streamer preview JPEG (authenticated)
+    const mStreamerPreview = p.match(/^\/streamer-preview\/([^/]+\.jpg)$/i);
+    if (mStreamerPreview && req.method === 'GET') {
+      const name = path.basename(mStreamerPreview[1]);
+      const fp = path.join(ROOT, 'output', 'streamer_previews', name);
+      if (!fp.startsWith(path.join(ROOT, 'output', 'streamer_previews')) || !fs.existsSync(fp)) {
+        return json(res, 404, { error: 'preview not found' });
+      }
+      const st = fs.statSync(fp);
+      res.writeHead(200, {
+        'Content-Type': 'image/jpeg',
+        'Content-Length': st.size,
+        'Cache-Control': 'no-store'
+      });
+      fs.createReadStream(fp).pipe(res);
+      return;
     }
 
-    if (p === '/api/me') {
-      if (isLocalRequest(req)) return json(res, 200, { id: 'local', name: 'admin' });
-      const cookie = getCookie(req.headers.cookie);
-      const user = checkToken(cookie[COOKIE_NAME]);
-      if (user) return json(res, 200, { id: user.id, name: user.name });
-      return json(res, 401, { error: 'unauthorized' });
+    // Playable lightweight previews of AI-found highlights.
+    const mStreamerHighlightPreview = p.match(/^\/streamer-highlight-preview\/([^/]+\.mp4)$/i);
+    if (mStreamerHighlightPreview && req.method === 'GET') {
+      const name = path.basename(mStreamerHighlightPreview[1]);
+      const base = path.join(ROOT, 'output', 'streamer_highlight_previews');
+      const fp = path.join(base, name);
+      if (!fp.startsWith(base) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+        return json(res, 404, { error: 'highlight preview not found' });
+      }
+      return sendFile(req, res, fp, false);
     }
+
+    // Streamer advertising assets (authenticated): images + video creatives.
+    const mStreamerAsset = p.match(/^\/streamer-asset\/([^/]+\.(?:png|jpe?g|webp|mp4|m4v|mov|webm))$/i);
+    if (mStreamerAsset && req.method === 'GET') {
+      const name = path.basename(mStreamerAsset[1]);
+      const base = path.join(ROOT, 'output', 'streamer_assets');
+      const fp = path.join(base, name);
+      if (!fp.startsWith(base) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+        return json(res, 404, { error: 'streamer asset not found' });
+      }
+      const ext = path.extname(fp).toLowerCase();
+      const mime = {
+        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+        '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm'
+      }[ext] || 'application/octet-stream';
+      const st = fs.statSync(fp);
+      const range = req.headers.range;
+      const baseHeaders = {
+        'Content-Type': mime,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-store',
+        'Content-Disposition': 'inline'
+      };
+      if (range && mime.startsWith('video/')) {
+        const m = range.match(/bytes=(\d*)-(\d*)/);
+        let start = m && m[1] ? parseInt(m[1]) : 0;
+        let end = m && m[2] ? parseInt(m[2]) : st.size - 1;
+        end = Math.min(end, st.size - 1);
+        res.writeHead(206, {
+          ...baseHeaders,
+          'Content-Range': `bytes ${start}-${end}/${st.size}`,
+          'Content-Length': end - start + 1
+        });
+        fs.createReadStream(fp, { start, end }).pipe(res);
+      } else {
+        res.writeHead(200, { ...baseHeaders, 'Content-Length': st.size });
+        fs.createReadStream(fp).pipe(res);
+      }
+      return;
+    }
+
+    // Flat folder with finished Streamer Clips only.
+    const mStreamerReady = p.match(/^\/download\/streamer-ready\/([^/]+)$/);
+    if (mStreamerReady) {
+      const file = path.basename(mStreamerReady[1]);
+      const base = path.join(ROOT, 'output', 'FINAL_STREAMER_CLIPS');
+      const fp = path.join(base, file);
+      if (!fp.startsWith(base) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+        return json(res, 404, { error: 'finished streamer clip not found' });
+      }
+      return sendFile(req, res, fp, true);
+    }
+
+    // Streamer output video / download
+    const mStreamerVideo = p.match(/^\/(video|download)\/streamer\/([^/]+)\/([^/]+)$/);
+    if (mStreamerVideo) {
+      const clipId = safe(mStreamerVideo[2]);
+      const file = path.basename(mStreamerVideo[3]);
+      const base = path.join(ROOT, 'output', 'streamer_clips', clipId);
+      const fp = path.join(base, file);
+      if (!fp.startsWith(base) || !fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+        return json(res, 404, { error: 'streamer video not found' });
+      }
+      return sendFile(req, res, fp, mStreamerVideo[1] === 'download');
+    }
+
     if (p === '/api/sessions') return json(res, 200, listSessions());
     // GET /api/sessions/:session/clip/:clipDir — detail 1 klip (ringan, tanpa scan semua sesi)
     const mClip = p.match(/^\/api\/sessions\/([^/]+)\/clip\/([^/]+)$/);
@@ -611,6 +734,10 @@ const server = http.createServer((req, res) => {
           switch_threshold: mp.switch_threshold ?? 0.18,
           min_shot_duration: mp.min_shot_duration ?? 45,
           lip_activity: mp.lip_activity_threshold ?? 0.08,
+          speaker_dead_zone: mp.speaker_dead_zone ?? 0.18,
+          speaker_switch_confirm: mp.speaker_switch_confirm ?? 4,
+          speaker_score_ratio: mp.speaker_score_ratio ?? 1.65,
+          speaker_switch_cooldown: mp.speaker_switch_cooldown ?? 0.80,
           gpu: !!(cfg.gpu_acceleration && cfg.gpu_acceleration.enabled),
           hf_model: (ap.highlight_finder || {}).model || 'AUTO',
           server_url: (ap.highlight_finder || {}).base_url || '',
@@ -622,7 +749,8 @@ const server = http.createServer((req, res) => {
           core_model: cfg.model || 'gpt-4.1',
           tts_model: (cfg.ai_providers&&cfg.ai_providers.hook_maker&&cfg.ai_providers.hook_maker.model) || cfg.tts_model || 'tts-1',
           temperature: cfg.temperature ?? 1.0,
-          subtitle_language: cfg.subtitle_language || 'id',
+          subtitle_language: cfg.subtitle_language || 'ru-orig',
+          subtitle_settings: cfg.subtitle_settings || {},
           hf_system_message: ((ap.highlight_finder || {}).system_message) || '',
           hf_api_key: (ap.highlight_finder || {}).api_key || cfg.api_key || process.env.HF_API_KEY || process.env.OPENAI_API_KEY || '',
           hf_api_key_set: !!((ap.highlight_finder || {}).api_key || cfg.api_key || process.env.HF_API_KEY || process.env.OPENAI_API_KEY),
@@ -634,7 +762,7 @@ const server = http.createServer((req, res) => {
           pexels_api_key: (cfg.pexels_api_key || ''),
           thumbnail: cfg.thumbnail || {},
         });
-      } catch { return json(res, 500, { error: 'config.json tidak terbaca' }); }
+      } catch { return json(res, 500, { error: 'Не удалось прочитать config.json' }); }
     }
     // POST /api/config — simpan perubahan parameter (merge; key lain tidak disentuh)
     if (p === '/api/config' && req.method === 'POST') {
@@ -645,7 +773,7 @@ const server = http.createServer((req, res) => {
         try { o = JSON.parse(body || '{}'); } catch {}
         const fp = path.join(ROOT, 'config.json');
         let cfg;
-        try { cfg = JSON.parse(fs.readFileSync(fp, 'utf8')); } catch { return json(res, 500, { error: 'config.json tidak terbaca' }); }
+        try { cfg = JSON.parse(fs.readFileSync(fp, 'utf8')); } catch { return json(res, 500, { error: 'Не удалось прочитать config.json' }); }
         const isNum = v => typeof v === 'number' && isFinite(v);
         if ('hook' in o) cfg.hook_enabled = !!o.hook;
         if ('captions' in o) cfg.subtitle_enabled = !!o.captions;
@@ -659,6 +787,22 @@ const server = http.createServer((req, res) => {
           cfg.subtitle_style = o.subtitle_style === 'karaoke' ? 'karaoke' : 'pop';
         }
         if (isNum(o.sync_offset)) cfg.subtitle_sync_offset = o.sync_offset;
+        if (o.subtitle_settings && typeof o.subtitle_settings === 'object') {
+          cfg.subtitle_settings = Object.assign({}, cfg.subtitle_settings || {});
+          const ss = o.subtitle_settings;
+          if (isNum(ss.font_size)) cfg.subtitle_settings.font_size = Math.max(28, Math.min(90, Math.round(ss.font_size)));
+          if (isNum(ss.position_y_pct)) cfg.subtitle_settings.position_y_pct = Math.max(0.45, Math.min(0.90, ss.position_y_pct));
+          if (isNum(ss.safe_margin)) cfg.subtitle_settings.safe_margin = Math.max(30, Math.min(180, Math.round(ss.safe_margin)));
+          if (isNum(ss.max_words)) cfg.subtitle_settings.max_words = Math.max(1, Math.min(6, Math.round(ss.max_words)));
+          if (isNum(ss.max_chars)) cfg.subtitle_settings.max_chars = Math.max(10, Math.min(40, Math.round(ss.max_chars)));
+          if (isNum(ss.outline)) cfg.subtitle_settings.outline = Math.max(0, Math.min(8, Math.round(ss.outline)));
+          if (isNum(ss.shadow)) cfg.subtitle_settings.shadow = Math.max(0, Math.min(6, Math.round(ss.shadow)));
+          if (isNum(ss.lead_seconds)) cfg.subtitle_settings.lead_seconds = Math.max(0, Math.min(0.60, ss.lead_seconds));
+          for (const k of ['text_color', 'highlight_color']) {
+            if (typeof ss[k] === 'string' && /^#[0-9a-fA-F]{6}$/.test(ss[k])) cfg.subtitle_settings[k] = ss[k];
+          }
+          if (typeof ss.font_name === 'string' && ss.font_name.trim()) cfg.subtitle_settings.font_name = ss.font_name.trim().slice(0, 80);
+        }
         if (typeof o.portrait_mode === 'string' && o.portrait_mode) cfg.portrait_mode = o.portrait_mode;
         if (typeof o.face_tracking_mode === 'string' && o.face_tracking_mode) cfg.face_tracking_mode = o.face_tracking_mode;
         cfg.mediapipe_settings = cfg.mediapipe_settings || {};
@@ -666,6 +810,10 @@ const server = http.createServer((req, res) => {
         for (const k of ['pan_speed_limit', 'center_weight', 'switch_threshold']) if (isNum(o[k])) cfg.mediapipe_settings[k] = o[k];
         if (isNum(o.min_shot_duration)) cfg.mediapipe_settings.min_shot_duration = Math.max(1, Math.round(o.min_shot_duration));
         if (isNum(o.lip_activity)) cfg.mediapipe_settings.lip_activity_threshold = o.lip_activity;
+        if (isNum(o.speaker_dead_zone)) cfg.mediapipe_settings.speaker_dead_zone = Math.max(0.05, Math.min(0.30, o.speaker_dead_zone));
+        if (isNum(o.speaker_switch_confirm)) cfg.mediapipe_settings.speaker_switch_confirm = Math.max(2, Math.min(8, Math.round(o.speaker_switch_confirm)));
+        if (isNum(o.speaker_score_ratio)) cfg.mediapipe_settings.speaker_score_ratio = Math.max(1.1, Math.min(3.0, o.speaker_score_ratio));
+        if (isNum(o.speaker_switch_cooldown)) cfg.mediapipe_settings.speaker_switch_cooldown = Math.max(0.2, Math.min(2.0, o.speaker_switch_cooldown));
         // Pro video editing features
         cfg.pro_settings = cfg.pro_settings || {};
         if ('stabilize' in o) cfg.pro_settings.stabilize = !!o.stabilize;
@@ -983,7 +1131,12 @@ except Exception as e:
         child.stderr.pipe(out);
         const job = { proc: child, code: undefined, startedAt: Date.now() };
         RENDER_JOBS.set(key, job);
-        child.on('close', code => { job.code = code; job.finishedAt = Date.now(); out.end(); });
+        child.on('close', code => {
+          job.code = code;
+          job.finishedAt = Date.now();
+          invalidateSessions();
+          out.end();
+        });
         json(res, 200, { ok: true, started: true });
       });
       return;
@@ -1015,6 +1168,977 @@ except Exception as e:
         progress: parseOverall(log),
       });
     }
+    // POST /api/streamer/banner-video — raw video upload (MP4/MOV/WEBM/M4V), reused in every clip.
+    if (p === '/api/streamer/banner-video' && req.method === 'POST') {
+      const rawName = String(req.headers['x-filename'] || 'banner.mp4');
+      let decodedName = rawName;
+      try { decodedName = decodeURIComponent(rawName); } catch {}
+      const ext = path.extname(decodedName).toLowerCase();
+      const allowed = new Set(['.mp4', '.m4v', '.mov', '.webm']);
+      if (!allowed.has(ext)) return json(res, 400, { error: 'Нужен видеофайл MP4, MOV, WEBM или M4V.' });
+
+      const maxBytes = 250 * 1024 * 1024;
+      const declared = parseInt(req.headers['content-length'] || '0');
+      if (declared > maxBytes) return json(res, 413, { error: 'Видео рекламы больше 250 МБ.' });
+
+      const chunks = [];
+      let size = 0, tooLarge = false;
+      req.on('data', chunk => {
+        if (tooLarge) return;
+        size += chunk.length;
+        if (size > maxBytes) { tooLarge = true; return; }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (tooLarge) return json(res, 413, { error: 'Видео рекламы больше 250 МБ.' });
+        const buf = Buffer.concat(chunks);
+        if (!buf.length) return json(res, 400, { error: 'Пустой видеофайл.' });
+
+        const dir = path.join(ROOT, 'output', 'streamer_assets');
+        fs.mkdirSync(dir, { recursive: true });
+        const name = 'banner_video_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex') + ext;
+        fs.writeFileSync(path.join(dir, name), buf);
+        return json(res, 200, {
+          ok: true,
+          file: name,
+          url: '/streamer-asset/' + encodeURIComponent(name),
+          size_bytes: buf.length,
+          original_name: path.basename(decodedName)
+        });
+      });
+      return;
+    }
+
+    // POST /api/streamer/banner — save one PNG/JPG/WEBP banner for reuse in every rendered clip.
+    if (p === '/api/streamer/banner' && req.method === 'POST') {
+      let body = '';
+      let tooLarge = false;
+      req.on('data', chunk => {
+        if (tooLarge) return;
+        body += chunk;
+        if (body.length > 16 * 1024 * 1024) tooLarge = true;
+      });
+      req.on('end', () => {
+        if (tooLarge) return json(res, 413, { error: 'Баннер слишком большой. Максимум около 10 МБ.' });
+        let o = {};
+        try { o = JSON.parse(body || '{}'); } catch {}
+        const dataUrl = String(o.data_url || '');
+        const match = dataUrl.match(/^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=\r\n]+)$/i);
+        if (!match) return json(res, 400, { error: 'Нужен PNG, JPG или WEBP.' });
+
+        let ext = match[1].toLowerCase();
+        if (ext === 'jpeg') ext = 'jpg';
+        let buf;
+        try { buf = Buffer.from(match[2].replace(/\s/g, ''), 'base64'); }
+        catch { return json(res, 400, { error: 'Не удалось прочитать изображение.' }); }
+        if (!buf.length || buf.length > 10 * 1024 * 1024) {
+          return json(res, 413, { error: 'Баннер должен быть не больше 10 МБ.' });
+        }
+
+        const dir = path.join(ROOT, 'output', 'streamer_assets');
+        fs.mkdirSync(dir, { recursive: true });
+        const name = 'banner_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex') + '.' + ext;
+        fs.writeFileSync(path.join(dir, name), buf);
+        return json(res, 200, {
+          ok: true,
+          file: name,
+          url: '/streamer-asset/' + encodeURIComponent(name),
+          size_bytes: buf.length
+        });
+      });
+      return;
+    }
+
+    // POST /api/streamer/preview — download a tiny range and extract one frame.
+    if (p === '/api/streamer/preview' && req.method === 'POST') {
+      if (STREAMER_PREVIEW_JOB && STREAMER_PREVIEW_JOB.code === undefined) {
+        return json(res, 409, { error: 'Превью уже загружается' });
+      }
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', () => {
+        let o = {};
+        try { o = JSON.parse(body || '{}'); } catch {}
+        const url = String(o.url || '').trim();
+        const timestamp = String(o.timestamp || '00:00:10').trim();
+        if (!/^https?:\/\//.test(url)) return json(res, 400, { error: 'Неверная ссылка' });
+
+        const stamp = Date.now();
+        const logPath = path.join(ROOT, 'output', 'streamer_preview_' + stamp + '.log');
+        const resultFile = path.join(ROOT, 'output', '.streamer_preview_' + stamp + '.json');
+        const out = fs.createWriteStream(logPath, { flags: 'a' });
+
+        const child = spawn(
+          PY,
+          [path.join(__dirname, 'streamer_preview.py'), url, timestamp, resultFile],
+          { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }
+        );
+        child.stdout.pipe(out);
+        child.stderr.pipe(out);
+
+        STREAMER_PREVIEW_JOB = {
+          proc: child,
+          code: undefined,
+          startedAt: Date.now(),
+          logPath,
+          resultFile,
+          url,
+          timestamp
+        };
+        child.on('close', code => {
+          STREAMER_PREVIEW_JOB.code = code;
+          STREAMER_PREVIEW_JOB.finishedAt = Date.now();
+          out.end();
+        });
+        return json(res, 200, { ok: true, started: true });
+      });
+      return;
+    }
+
+    if (p === '/api/streamer/preview/status' && req.method === 'GET') {
+      const job = STREAMER_PREVIEW_JOB;
+      let result = null;
+      try {
+        if (job && job.code !== undefined && fs.existsSync(job.resultFile)) {
+          result = JSON.parse(fs.readFileSync(job.resultFile, 'utf8'));
+          if (result && result.ok && result.image_name) {
+            result.image_url = '/streamer-preview/' + encodeURIComponent(result.image_name);
+          }
+        }
+      } catch {}
+      const log = job && job.logPath ? tailFile(job.logPath) : '';
+      // Python import/startup errors may occur before it writes result JSON.
+      // Always provide a helpful error instead of an unexplained "Ошибка".
+      if (job && job.code !== undefined && (!result || !result.ok)) {
+        const tail = log.trim().split(/\r?\n/).filter(Boolean).slice(-8).join(' | ')
+          .replace(/https?:\/\/\S+/g, '[URL]')
+          .replace(/sk-[A-Za-z0-9_-]+/g, '[TOKEN]');
+        if (!result) {
+          result = { ok: false, error: 'Не удалось получить кадр (код ' + job.code + '). ' +
+            (tail.slice(-1000) || 'Python не создал файл результата. Проверьте серверный журнал.') };
+        }
+      }
+      return json(res, 200, {
+        running: !!(job && job.code === undefined),
+        code: job ? job.code : null,
+        log,
+        progress: parseOverall(log),
+        result
+      });
+    }
+
+    // POST /api/streamer/highlight-preview — lightweight playable video for an AI-found moment.
+    if (p === '/api/streamer/highlight-preview' && req.method === 'POST') {
+      if (STREAMER_HIGHLIGHT_PREVIEW_JOB && STREAMER_HIGHLIGHT_PREVIEW_JOB.code === undefined) {
+        return json(res, 409, { error: 'Предпросмотр другого момента уже готовится' });
+      }
+
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', () => {
+        let o = {};
+        try { o = JSON.parse(body || '{}'); } catch {}
+
+        const url = String(o.url || '').trim();
+        const startTime = String(o.start_time || '').trim();
+        const endTime = String(o.end_time || '').trim();
+        if (!/^https?:\/\//.test(url)) return json(res, 400, { error: 'Неверная ссылка' });
+        if (!startTime || !endTime) return json(res, 400, { error: 'Нет таймкодов предпросмотра' });
+
+        const stamp = Date.now();
+        const id = crypto.randomBytes(6).toString('hex');
+        const logPath = path.join(ROOT, 'output', 'streamer_highlight_preview_' + stamp + '.log');
+        const resultFile = path.join(ROOT, 'output', '.streamer_highlight_preview_' + stamp + '.json');
+        const jobFile = path.join(ROOT, 'output', '.streamer_highlight_preview_job_' + stamp + '.json');
+
+        fs.writeFileSync(jobFile, JSON.stringify({
+          id,
+          url,
+          start_time: startTime,
+          end_time: endTime
+        }, null, 2), 'utf8');
+
+        const out = fs.createWriteStream(logPath, { flags: 'a' });
+        const child = spawn(
+          PY,
+          [path.join(__dirname, 'streamer_highlight_preview.py'), jobFile, resultFile],
+          { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }
+        );
+        child.stdout.pipe(out);
+        child.stderr.pipe(out);
+
+        STREAMER_HIGHLIGHT_PREVIEW_JOB = {
+          proc: child,
+          code: undefined,
+          startedAt: Date.now(),
+          logPath,
+          resultFile,
+          jobFile,
+          id
+        };
+        child.on('close', code => {
+          STREAMER_HIGHLIGHT_PREVIEW_JOB.code = code;
+          STREAMER_HIGHLIGHT_PREVIEW_JOB.finishedAt = Date.now();
+          out.end();
+          try { fs.unlinkSync(jobFile); } catch {}
+        });
+
+        return json(res, 200, { ok: true, started: true, id });
+      });
+      return;
+    }
+
+    if (p === '/api/streamer/highlight-preview/status' && req.method === 'GET') {
+      const job = STREAMER_HIGHLIGHT_PREVIEW_JOB;
+      let result = null;
+      try {
+        if (job && job.code !== undefined && fs.existsSync(job.resultFile)) {
+          result = JSON.parse(fs.readFileSync(job.resultFile, 'utf8'));
+          if (result && result.ok && result.file) {
+            result.video_url = '/streamer-highlight-preview/' + encodeURIComponent(result.file);
+          }
+        }
+      } catch {}
+      const log = job && job.logPath ? tailFile(job.logPath, 16000) : '';
+      return json(res, 200, {
+        running: !!(job && job.code === undefined),
+        code: job ? job.code : null,
+        elapsed_s: job ? Math.round(((job.code !== undefined && job.finishedAt ? job.finishedAt : Date.now()) - job.startedAt) / 1000) : null,
+        log,
+        progress: parseOverall(log),
+        result
+      });
+    }
+
+    // Local browser-download bridge (HDrezka Grabber -> Film Studio).
+    // Strictly loopback-only because the rest of this server has auth disabled.
+    if (p === '/api/film/downloads' && req.method === 'GET') {
+      if (!isLocalRequest(req)) {
+        return json(res, 403, { error: 'Импорт загрузок доступен только на этом компьютере.' });
+      }
+      return json(res, 200, { ok: true, ...filmDownloads.listDownloads() });
+    }
+
+    if (p === '/api/film/import-download' && req.method === 'POST') {
+      if (!isLocalRequest(req)) {
+        return json(res, 403, { error: 'Импорт загрузок доступен только на этом компьютере.' });
+      }
+      // Prevent cross-origin websites from triggering a local file import.
+      const origin = String(req.headers.origin || '');
+      if (origin) {
+        let sameOrigin = false;
+        try {
+          const parsed = new URL(origin);
+          sameOrigin = parsed.host === req.headers.host &&
+            (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+        } catch {}
+        if (!sameOrigin) return json(res, 403, { error: 'Запрос с другого сайта запрещён.' });
+      }
+      let raw = '';
+      req.on('data', chunk => {
+        raw += chunk;
+        if (raw.length > 4096) req.destroy();
+      });
+      req.on('end', () => {
+        let payload;
+        try { payload = JSON.parse(raw || '{}'); }
+        catch { return json(res, 400, { error: 'Некорректный запрос.' }); }
+        try {
+          const result = filmDownloads.importDownload(
+            String(payload.id || ''),
+            path.join(ROOT, 'output', 'film_inputs')
+          );
+          return json(res, 200, result);
+        } catch (err) {
+          return json(res, 422, { error: String(err.message || err).slice(0, 260) });
+        }
+      });
+      return;
+    }
+
+    // Film Studio OpenAI key status: never return credentials or test with a billable call.
+    // Only local browser access is supported because the server has auth disabled.
+    // Optional neural Real-ESRGAN restoration installer.
+    // The user must explicitly click Install; no surprise downloads.
+    if (p === '/api/film/detail/status' && req.method === 'GET') {
+      if (!isLocalRequest(req)) return json(res, 403, { error: 'Local only.' });
+      execFile(PY, [path.join(__dirname, 'film_ai_detail.py')], {
+        timeout: 12000, maxBuffer: 2048,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+      }, (err, stdout) => {
+        if (err) return json(res, 500, { installed: false, error: 'Cannot check AI restoration tools.' });
+        try {
+          const data = JSON.parse(String(stdout || '').trim());
+          return json(res, 200, {
+            installed: !!data.installed, engine: 'Real-ESRGAN NCNN Vulkan',
+            max_clip_seconds: 30,
+            installing: FILM_DETAIL_INSTALLING,
+          });
+        } catch {
+          return json(res, 500, { installed: false, error: 'Invalid restoration status.' });
+        }
+      });
+      return;
+    }
+
+    if (p === '/api/film/detail/install' && req.method === 'POST') {
+      if (!isLocalRequest(req)) return json(res, 403, { error: 'Local only.' });
+      const origin = String(req.headers.origin || '');
+      if (origin) {
+        let safe = false;
+        try { const u = new URL(origin); safe = u.host === req.headers.host &&
+          ['http:', 'https:'].includes(u.protocol); } catch {}
+        if (!safe) return json(res, 403, { error: 'Bad origin.' });
+      }
+      if (!isWin) return json(res, 422, { error: 'Installer supports Windows only.' });
+      if (FILM_DETAIL_INSTALLING) return json(res, 409, { error: 'Installation already running.' });
+      if (FILM_RENDER_JOB && FILM_RENDER_JOB.code === undefined)
+        return json(res, 409, { error: 'Stop the render before installing neural models.' });
+      FILM_DETAIL_INSTALLING = true;
+      const script = path.join(ROOT, 'scripts', 'install-ai-detail-restore.ps1');
+      execFile('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', script,
+      ], {
+        cwd: ROOT, timeout: 300000, maxBuffer: 8192, windowsHide: true
+      }, (err) => {
+        FILM_DETAIL_INSTALLING = false;
+        if (err) return json(res, 500, {
+          ok: false, error: 'Real-ESRGAN installer failed. Check internet access or run scripts/install-ai-detail-restore.ps1 manually.'
+        });
+        return json(res, 200, { ok: true, installed: true,
+          message: 'Real-ESRGAN NCNN Vulkan installed. Try a 5-second scene.' });
+      });
+      return;
+    }
+
+    if (p === '/api/film/openai/status' && req.method === 'GET') {
+      if (!isLocalRequest(req)) {
+        return json(res, 403, { error: 'Available only on this computer.' });
+      }
+      execFile(PY, [path.join(__dirname, 'film_openai.py')], {
+        timeout: 15000, maxBuffer: 4096,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+      }, (err, stdout) => {
+        if (err) return json(res, 500, {
+          configured: false,
+          error: 'Cannot determine OpenAI key status; check Python environment.'
+        });
+        try {
+          const info = JSON.parse(String(stdout || '').trim());
+          // Allowlist only safe fields; never return a token or configuration.
+          return json(res, 200, {
+            configured: !!info.configured,
+            source: String(info.source || '').slice(0, 80),
+            model: 'whisper-1',
+            retirement_date: '2027-02-26'
+          });
+        } catch {
+          return json(res, 500, { configured: false, error: 'Invalid provider status.' });
+        }
+      });
+      return;
+    }
+
+    // Film & Series Studio: catalog lookup is metadata-only; the provider might
+    // refuse requests, in which case users can still upload their own MP4/MKV.
+    if (p === '/api/film/catalog' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', chunk => {
+        raw += chunk;
+        if (raw.length > 8192) req.destroy();
+      });
+      req.on('end', () => {
+        let payload;
+        try { payload = JSON.parse(raw || '{}'); }
+        catch { return json(res, 400, { error: 'Некорректный запрос.' }); }
+        const url = String(payload.url || '').trim();
+        let parsed;
+        try { parsed = new URL(url); }
+        catch { return json(res, 400, { error: 'Нужна ссылка на страницу HDrezka.' }); }
+        if (parsed.protocol !== 'https:' ||
+            !['hdrezka.rest', 'www.hdrezka.rest'].includes(parsed.hostname)) {
+          return json(res, 400, { error: 'Поддерживаются ссылки на hdrezka.rest по HTTPS.' });
+        }
+        execFile(PY, [path.join(__dirname, 'film_catalog_api.py'), url], {
+          timeout: 45000, maxBuffer: 2 * 1024 * 1024,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+        }, (error, stdout, stderr) => {
+          let result;
+          try { result = JSON.parse(String(stdout || '').trim().split(/\r?\n/).pop()); }
+          catch { result = { ok: false, error: 'Не удалось прочитать каталог.' }; }
+          const safeError = String(result.error || (error && error.message) || '').slice(0, 450);
+          json(res, error || !result.ok ? 422 : 200,
+               error || !result.ok ? { ok: false, error: safeError } : result);
+        });
+      });
+      return;
+    }
+
+    // Stream large user-provided files straight to disk; never keep them in RAM.
+    if (p === '/api/film/upload' && req.method === 'POST') {
+      const MAX = 8 * 1024 * 1024 * 1024;
+      const raw = String(req.headers['x-filename'] || 'source.mp4');
+      let name = raw;
+      try { name = decodeURIComponent(raw); } catch {}
+      const ext = path.extname(path.basename(name)).toLowerCase();
+      if (!['.mp4', '.mkv', '.webm', '.mov', '.m4v'].includes(ext)) {
+        return json(res, 400, { error: 'Допустимы MP4, MKV, MOV и WEBM.' });
+      }
+      const contentLength = Number(req.headers['content-length'] || 0);
+      if (contentLength > MAX) return json(res, 413, { error: 'Максимум 8 ГБ.' });
+      const base = path.join(ROOT, 'output', 'film_inputs');
+      fs.mkdirSync(base, { recursive: true });
+      const id = crypto.randomBytes(12).toString('hex') + ext;
+      const destination = path.join(base, id);
+      const temp = destination + '.part';
+      const output = fs.createWriteStream(temp, { flags: 'wx' });
+      let length = 0, failed = false;
+      const cleanup = () => {
+        try { output.destroy(); } catch {}
+        try { fs.unlinkSync(temp); } catch {}
+      };
+      req.on('data', chunk => {
+        length += chunk.length;
+        if (length > MAX && !failed) {
+          failed = true;
+          cleanup();
+          if (!res.writableEnded) json(res, 413, { error: 'Файл больше 8 ГБ.' });
+          req.destroy();
+        }
+      });
+      req.on('aborted', cleanup);
+      output.on('error', err => {
+        failed = true;
+        cleanup();
+        if (!res.writableEnded) json(res, 500, { error: 'Ошибка сохранения файла: ' + err.message });
+      });
+      output.on('finish', () => {
+        if (failed) return;
+        if (length < 1024) {
+          cleanup();
+          return json(res, 400, { error: 'Загруженный файл слишком мал.' });
+        }
+        try {
+          fs.renameSync(temp, destination);
+          return json(res, 200, { ok: true, input_id: id, bytes: length, filename: name });
+        } catch (err) {
+          cleanup();
+          return json(res, 500, { error: 'Не удалось завершить загрузку.' });
+        }
+      });
+      req.pipe(output);
+      return;
+    }
+
+    // Real local 1-frame preview: source crop, face position and color.
+    // GPU inference runs only when the user explicitly clicks Test AI on 1 frame.
+    if (p === '/api/film/preview' && req.method === 'POST') {
+      if (!isLocalRequest(req)) {
+        return json(res, 403, { error: 'Предпросмотр доступен только на этом компьютере.' });
+      }
+      const origin = String(req.headers.origin || '');
+      if (origin) {
+        let ok = false;
+        try { const u = new URL(origin);
+          ok = u.host === req.headers.host && ['http:', 'https:'].includes(u.protocol);
+        } catch {}
+        if (!ok) return json(res, 403, { error: 'Запрос с другого сайта запрещён.' });
+      }
+      if (FILM_PREVIEW_BUSY) return json(res, 409, { error: 'Уже создаётся миниатюра.' });
+      let raw = '';
+      req.on('data', chunk => {
+        raw += chunk;
+        if (raw.length > 8192) req.destroy();
+      });
+      req.on('end', () => {
+        let opts;
+        try { opts = JSON.parse(raw || '{}'); }
+        catch { return json(res, 400, { error: 'Неверный JSON.' }); }
+        if (!/^[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)$/.test(String(opts.input_id || ''))) {
+          return json(res, 400, { error: 'Сначала импортируй видео для предпросмотра.' });
+        }
+        const id = crypto.randomBytes(12).toString('hex');
+        const directory = path.join(ROOT, 'output', 'film_previews');
+        fs.mkdirSync(directory, { recursive: true });
+        const jobFile = path.join(directory, id + '.json');
+        const outputFile = path.join(directory, id + '.jpg');
+        FILM_PREVIEW_BUSY = true;
+        fs.writeFileSync(jobFile, JSON.stringify(opts), 'utf8');
+        execFile(PY, [path.join(__dirname, 'film_preview.py'), jobFile, outputFile], {
+          timeout: opts.ai_detail_preview === true ? 240000 : 90000,
+          maxBuffer: 256 * 1024,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+        }, (err, stdout, stderr) => {
+          FILM_PREVIEW_BUSY = false;
+          try { fs.unlinkSync(jobFile); } catch {}
+          if (err || !fs.existsSync(outputFile)) {
+            return json(res, 422, {
+              error: String((stderr || err?.message || 'Ошибка создания миниатюры')).slice(-800)
+            });
+          }
+          let details = {};
+          try { details = JSON.parse(String(stdout || '').trim().split(/\r?\n/).pop()); } catch {}
+          try {
+            const bytes = fs.readFileSync(outputFile);
+            // Return the native-resolution JPEG inline (up to 8 MB): avoids a second request which could
+            // otherwise fail and leave the preview as a blank rectangle.
+            if (bytes.length < 500 || bytes.length > 8 * 1024 * 1024 ||
+                bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+              throw new Error('FFmpeg generated an invalid JPEG preview.');
+            }
+            return json(res, 200, { ok: true,
+              face_detected: !!details.face_detected,
+              ai_preview: !!details.ai_preview,
+              at: details.at,
+              width: details.width, height: details.height,
+              image_data: 'data:image/jpeg;base64,' + bytes.toString('base64'),
+              before_image_data: (() => {
+                const before = path.join(directory, id + '_before.jpg');
+                if (!fs.existsSync(before)) return null;
+                const original = fs.readFileSync(before);
+                if (original.length < 500 || original.length > 8*1024*1024 ||
+                    original[0] !== 0xff || original[1] !== 0xd8) return null;
+                return 'data:image/jpeg;base64,' + original.toString('base64');
+              })(),
+              image_url: '/video/film/preview/' + id + '.jpg'
+            });
+          } catch (error) {
+            return json(res, 422, { error: 'Миниатюра повреждена: ' + error.message });
+          }
+        });
+      });
+      return;
+    }
+
+    const previewFile = p.match(/^\/video\/film\/preview\/([a-f0-9]{24})\.jpg$/);
+    if (previewFile && req.method === 'GET') {
+      if (!isLocalRequest(req)) return json(res, 403, { error: 'Forbidden.' });
+      const fp = path.join(ROOT, 'output', 'film_previews', previewFile[1] + '.jpg');
+      if (!fs.existsSync(fp)) return json(res, 404, { error: 'Preview missing.' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+      fs.createReadStream(fp).pipe(res);
+      return;
+    }
+
+    // Film Studio AI highlights: explicit user action; audio is sent to OpenAI
+    // only after the user clicks Analyze. Separate from the normal clip render.
+    if (p === '/api/film/highlights/analyze' && req.method === 'POST') {
+      if (!isLocalRequest(req)) return json(res, 403, { error: 'Анализ доступен только на этом компьютере.' });
+      const origin = String(req.headers.origin || '');
+      if (origin) {
+        let same = false;
+        try {
+          const target = new URL(origin);
+          same = target.host === req.headers.host && ['http:', 'https:'].includes(target.protocol);
+        } catch {}
+        if (!same) return json(res, 403, { error: 'Запрос с другого сайта запрещён.' });
+      }
+      if (FILM_HIGHLIGHTS_JOB && FILM_HIGHLIGHTS_JOB.code === undefined)
+        return json(res, 409, { error: 'Поиск моментов уже идёт.' });
+      let raw = '';
+      req.on('data', chunk => {
+        raw += chunk;
+        if (raw.length > 8192) req.destroy();
+      });
+      req.on('end', () => {
+        let payload;
+        try { payload = JSON.parse(raw || '{}'); }
+        catch { return json(res, 400, { error: 'Неверный запрос.' }); }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload))
+          return json(res, 400, { error: 'Некорректные параметры.' });
+        if (!payload.input_id && !payload.url)
+          return json(res, 400, { error: 'Импортируй серию или выбери эпизод.' });
+        const count = Number(payload.count);
+        const minDuration = Number(payload.min_duration);
+        const maxDuration = Number(payload.max_duration);
+        if (!Number.isInteger(count) || count < 2 || count > 12 ||
+            !Number.isInteger(minDuration) || minDuration < 8 || minDuration > 90 ||
+            !Number.isInteger(maxDuration) || maxDuration < minDuration || maxDuration > 120) {
+          return json(res, 400, { error: 'Выбери 2–12 моментов длительностью 8–120 секунд.' });
+        }
+        const id = crypto.randomBytes(6).toString('hex');
+        const stamp = Date.now();
+        const logPath = path.join(ROOT, 'output', 'film_highlights_' + stamp + '.log');
+        const resultFile = path.join(ROOT, 'output', '.film_highlights_' + stamp + '.json');
+        const jobFile = path.join(ROOT, 'output', '.film_highlights_job_' + stamp + '.json');
+        // Never copy OPENAI_API_KEY into this job file.
+        fs.writeFileSync(jobFile, JSON.stringify({
+          input_id: String(payload.input_id || ''),
+          url: String(payload.url || ''),
+          season: String(payload.season || ''),
+          episode: String(payload.episode || ''),
+          voice: String(payload.voice || ''),
+          count, min_duration: minDuration, max_duration: maxDuration,
+          cache_only: payload.cache_only !== false,
+          language: ['ru','en','auto'].includes(payload.language) ? payload.language : 'ru',
+        }), 'utf8');
+        const log = fs.createWriteStream(logPath, { flags: 'a' });
+        const proc = spawn(PY, [path.join(__dirname, 'film_highlights.py'), jobFile, resultFile], {
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        });
+        proc.stdout.pipe(log);
+        proc.stderr.pipe(log);
+        const job = {
+          id, proc, code: undefined, logPath, resultFile, jobFile,
+          startedAt: Date.now(), cancelled: false,
+        };
+        FILM_HIGHLIGHTS_JOB = job;
+        proc.on('error', err => {
+          job.code = -1;
+          fs.appendFileSync(logPath, '\n[analysis] Не удалось запустить Python-процесс.\n');
+        });
+        proc.on('close', code => {
+          job.code = code;
+          job.finishedAt = Date.now();
+          log.end();
+          try { fs.unlinkSync(jobFile); } catch {}
+        });
+        return json(res, 200, { ok: true, id, started: true });
+      });
+      return;
+    }
+
+    if (p === '/api/film/highlights/status' && req.method === 'GET') {
+      if (!isLocalRequest(req)) return json(res, 403, { error: 'Local only.' });
+      const job = FILM_HIGHLIGHTS_JOB;
+      let result = null;
+      if (job && job.code !== undefined && fs.existsSync(job.resultFile)) {
+        try { result = JSON.parse(fs.readFileSync(job.resultFile, 'utf8')); } catch {}
+      }
+      const log = job ? tailFile(job.logPath, 18000) : '';
+      return json(res, 200, {
+        running: !!(job && job.code === undefined),
+        cancelled: !!(job && job.cancelled),
+        progress: parseOverall(log),
+        log,
+        result: job && job.cancelled
+          ? { ok: false, error: 'Поиск моментов остановлен.' }
+          : (result || (job && job.code !== undefined
+            ? { ok: false, error: 'Анализ завершился с ошибкой. Смотри журнал.' }
+            : null))
+      });
+    }
+
+    if (p === '/api/film/highlights/cancel' && req.method === 'POST') {
+      if (!isLocalRequest(req)) return json(res, 403, { error: 'Local only.' });
+      const origin = String(req.headers.origin || '');
+      if (origin) {
+        let same = false;
+        try { const u = new URL(origin); same = u.host === req.headers.host; } catch {}
+        if (!same) return json(res, 403, { error: 'Bad origin.' });
+      }
+      const job = FILM_HIGHLIGHTS_JOB;
+      if (!job || job.code !== undefined) return json(res, 409, { error: 'Нет активного анализа.' });
+      const stopped = stopFilmProcessTree(job);
+      return json(res, stopped ? 200 : 500, {
+        ok: stopped, message: 'Поиск моментов остановлен.'
+      });
+    }
+
+    // Stream the already imported local episode with browser byte-range support
+    // to preview chosen timestamps. Strict filename allowlist, local origin only.
+    const filmSource = p.match(/^\/video\/film\/source\/([a-f0-9]{24}\.(?:mp4|mkv|mov|webm|m4v))$/);
+    if (filmSource && req.method === 'GET') {
+      if (!isLocalRequest(req)) return json(res, 403, { error: 'Local only.' });
+      const fp = path.join(ROOT, 'output', 'film_inputs', filmSource[1]);
+      if (!fs.existsSync(fp) || !fs.statSync(fp).isFile())
+        return json(res, 404, { error: 'Файл серии не найден.' });
+      // Browser HTML5 playback varies by input codec/container.
+      return sendFile(req, res, fp, false);
+    }
+
+    if (p === '/api/film/render' && req.method === 'POST') {
+      if (FILM_RENDER_JOB && FILM_RENDER_JOB.code === undefined) {
+        return json(res, 409, { error: 'Рендер фильма уже выполняется.' });
+      }
+      let raw = '';
+      req.on('data', chunk => { raw += chunk; if (raw.length > 65536) req.destroy(); });
+      req.on('end', () => {
+        let payload;
+        try { payload = JSON.parse(raw || '{}'); }
+        catch { return json(res, 400, { error: 'Неверный JSON.' }); }
+        if (!payload.input_id && !payload.url) {
+          return json(res, 400, { error: 'Сначала выбери фильм или загрузи файл.' });
+        }
+        const start = Number(payload.start), end = Number(payload.end);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end-start > 300) {
+          return json(res, 400, { error: 'Укажи начало и конец клипа длительностью до 5 минут.' });
+        }
+        const id = crypto.randomBytes(6).toString('hex');
+        const stamp = Date.now();
+        const logPath = path.join(ROOT, 'output', 'film_render_' + stamp + '.log');
+        const resultFile = path.join(ROOT, 'output', '.film_result_' + stamp + '.json');
+        const jobFile = path.join(ROOT, 'output', '.film_job_' + stamp + '.json');
+        fs.writeFileSync(jobFile, JSON.stringify({ ...payload, id }), 'utf8');
+        const out = fs.createWriteStream(logPath, { flags: 'a' });
+        const proc = spawn(PY, [path.join(__dirname, 'film_render.py'), jobFile, resultFile], {
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+        });
+        proc.stdout.pipe(out); proc.stderr.pipe(out);
+        FILM_RENDER_JOB = { proc, code: undefined, startedAt: Date.now(), logPath, resultFile, id };
+        proc.on('error', err => {
+          FILM_RENDER_JOB.code = -1;
+          fs.appendFileSync(logPath, '\n' + err.message + '\n');
+        });
+        proc.on('close', code => {
+          FILM_RENDER_JOB.code = code;
+          FILM_RENDER_JOB.finishedAt = Date.now();
+          if (FILM_RENDER_JOB.cancelled) {
+            fs.appendFileSync(logPath, '\n[film] Job cancelled; render process tree terminated.\n');
+          }
+          out.end();
+          try { fs.unlinkSync(jobFile); } catch {}
+        });
+        return json(res, 200, { ok: true, started: true, id });
+      });
+      return;
+    }
+
+    if (p === '/api/film/render/cancel' && req.method === 'POST') {
+      if (!isLocalRequest(req)) {
+        return json(res, 403, { error: 'Cancel is local-only.' });
+      }
+      // Do not accept forged requests from another browser origin.
+      const origin = String(req.headers.origin || '');
+      if (origin) {
+        let allowed = false;
+        try { const parsed = new URL(origin); allowed = parsed.host === req.headers.host &&
+          ['http:', 'https:'].includes(parsed.protocol); } catch {}
+        if (!allowed) return json(res, 403, { error: 'Bad origin.' });
+      }
+      const job = FILM_RENDER_JOB;
+      if (!job || job.code !== undefined) return json(res, 409, { error: 'Нет активного рендера.' });
+      const stopped = stopFilmProcessTree(job);
+      return json(res, stopped ? 200 : 500, {
+        ok: stopped, cancelled: stopped, message: 'Рендер остановлен, включая Video2X и FFmpeg.'
+      });
+    }
+
+    if (p === '/api/film/render/status' && req.method === 'GET') {
+      const job = FILM_RENDER_JOB;
+      let result = null;
+      try {
+        if (job && job.code !== undefined && fs.existsSync(job.resultFile)) {
+          result = JSON.parse(fs.readFileSync(job.resultFile, 'utf8'));
+          if (result && result.ok) {
+            result.video_url = '/video/film/' + encodeURIComponent(result.id) + '/final.mp4';
+            result.download_url = '/download/film/' + encodeURIComponent(result.id) + '/final.mp4';
+          }
+        }
+      } catch {}
+      const log = job ? tailFile(job.logPath, 28000) : '';
+      const preparedPath = job && path.join(ROOT, 'output', 'film_clips', job.id, 'film_prepared.mp4');
+      const preparedReady = preparedPath && fs.existsSync(preparedPath)
+        && fs.statSync(preparedPath).size > 100000
+        && /Запускаю Video2X|Video2X: AI|Video2X: RIFE|AI Detail Restore|Клип готов/.test(log);
+      return json(res, 200, {
+        prepared_url: preparedReady ? '/video/film/' + job.id + '/film_prepared.mp4' : null,
+        running: !!(job && job.code === undefined),
+        code: job ? job.code : null,
+        progress: parseOverall(log),
+        log,
+        result: job && job.cancelled
+          ? { ok: false, error: 'Рендер остановлен пользователем.' }
+          : (result || (job && job.code !== undefined
+            ? { ok: false, error: 'Рендер не завершён. Посмотри журнал ниже.' } : null))
+      });
+    }
+
+    const filmOutput = p.match(/^\/(video|download)\/film\/([a-f0-9]{12})\/(final|film_prepared)\.mp4$/);
+    if (filmOutput && req.method === 'GET') {
+      const filename = filmOutput[3] + '.mp4';
+      const fp = path.join(ROOT, 'output', 'film_clips', filmOutput[2], filename);
+      if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
+        return json(res, 404, { error: 'Клип не найден.' });
+      }
+      return sendFile(req, res, fp, filmOutput[1] === 'download');
+    }
+
+    // POST /api/streamer/analyze — optionally download/analyze only a selected VOD range.
+    if (p === '/api/streamer/analyze' && req.method === 'POST') {
+      if (STREAMER_ANALYZE_JOB && STREAMER_ANALYZE_JOB.code === undefined) {
+        return json(res, 409, { error: 'AI уже анализирует ролик' });
+      }
+
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', () => {
+        let o = {};
+        try { o = JSON.parse(body || '{}'); } catch {}
+
+        const url = String(o.url || '').trim();
+        if (!/^https?:\/\//.test(url)) return json(res, 400, { error: 'Неверная ссылка' });
+
+        const minDuration = Math.max(10, Math.min(180, parseInt(o.min_duration) || 25));
+        const maxDuration = Math.max(minDuration, Math.min(240, parseInt(o.max_duration) || 55));
+        const numClips = Math.max(1, Math.min(30, parseInt(o.num_clips) || 5));
+        const sourceStart = String(o.source_start || '00:00:00').trim();
+        const sourceEnd = String(o.source_end || '').trim();
+
+        const id = crypto.randomBytes(6).toString('hex');
+        const stamp = Date.now();
+        const logPath = path.join(ROOT, 'output', 'streamer_analyze_' + stamp + '.log');
+        const resultFile = path.join(ROOT, 'output', '.streamer_analyze_' + stamp + '.json');
+        const jobFile = path.join(ROOT, 'output', '.streamer_analyze_job_' + stamp + '.json');
+        fs.writeFileSync(jobFile, JSON.stringify({
+          id,
+          url,
+          min_duration: minDuration,
+          max_duration: maxDuration,
+          num_clips: numClips,
+          source_start: sourceStart,
+          source_end: sourceEnd
+        }, null, 2), 'utf8');
+
+        const out = fs.createWriteStream(logPath, { flags: 'a' });
+        const child = spawn(
+          PY,
+          [path.join(__dirname, 'streamer_analyze.py'), jobFile, resultFile],
+          { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }
+        );
+        child.stdout.pipe(out);
+        child.stderr.pipe(out);
+
+        STREAMER_ANALYZE_JOB = {
+          proc: child,
+          code: undefined,
+          startedAt: Date.now(),
+          logPath,
+          resultFile,
+          jobFile,
+          id,
+          url
+        };
+        child.on('close', code => {
+          STREAMER_ANALYZE_JOB.code = code;
+          STREAMER_ANALYZE_JOB.finishedAt = Date.now();
+          out.end();
+          try { fs.unlinkSync(jobFile); } catch {}
+        });
+
+        return json(res, 200, { ok: true, started: true, id });
+      });
+      return;
+    }
+
+    if (p === '/api/streamer/analyze/status' && req.method === 'GET') {
+      const job = STREAMER_ANALYZE_JOB;
+      let result = null;
+      try {
+        if (job && job.code !== undefined && fs.existsSync(job.resultFile)) {
+          result = JSON.parse(fs.readFileSync(job.resultFile, 'utf8'));
+        }
+      } catch {}
+      const log = job && job.logPath ? tailFile(job.logPath, 30000) : '';
+      return json(res, 200, {
+        running: !!(job && job.code === undefined),
+        code: job ? job.code : null,
+        elapsed_s: job ? Math.round(((job.code !== undefined && job.finishedAt ? job.finishedAt : Date.now()) - job.startedAt) / 1000) : null,
+        log,
+        progress: parseOverall(log),
+        result
+      });
+    }
+
+    // POST /api/streamer/render — render selected webcam box + gameplay.
+    if (p === '/api/streamer/render' && req.method === 'POST') {
+      if (STREAMER_RENDER_JOB && STREAMER_RENDER_JOB.code === undefined) {
+        return json(res, 409, { error: 'Streamer Clip уже рендерится' });
+      }
+
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', () => {
+        let o = {};
+        try { o = JSON.parse(body || '{}'); } catch {}
+
+        const url = String(o.url || '').trim();
+        const rawMode = String(o.layout_mode || 'stream').trim().toLowerCase();
+        const layoutMode = ['irl', 'irl_blur', 'irl_vertical'].includes(rawMode) ? 'irl' : 'stream';
+        let rect = o.webcam_rect;
+        if (!/^https?:\/\//.test(url)) return json(res, 400, { error: 'Неверная ссылка' });
+        const validRect = rect && ['x','y','w','h'].every(k => Number.isFinite(Number(rect[k])));
+        if (layoutMode === 'stream' && !validRect) {
+          return json(res, 400, { error: 'Сначала выдели веб-камеру рамкой' });
+        }
+        if (!validRect) rect = { x: 0, y: 0, w: 1, h: 1 };
+
+        const id = crypto.randomBytes(6).toString('hex');
+        const stamp = Date.now();
+        const logPath = path.join(ROOT, 'output', 'streamer_render_' + stamp + '.log');
+        const resultFile = path.join(ROOT, 'output', '.streamer_render_' + stamp + '.json');
+        const jobFile = path.join(ROOT, 'output', '.streamer_job_' + stamp + '.json');
+
+        const payload = {
+          ...o,
+          id,
+          url,
+          layout_mode: layoutMode,
+          webcam_rect: {
+            x: Number(rect.x), y: Number(rect.y),
+            w: Number(rect.w), h: Number(rect.h)
+          }
+        };
+        fs.writeFileSync(jobFile, JSON.stringify(payload, null, 2), 'utf8');
+
+        const out = fs.createWriteStream(logPath, { flags: 'a' });
+        const child = spawn(
+          PY,
+          [path.join(__dirname, 'streamer_render.py'), jobFile, resultFile],
+          { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }
+        );
+        child.stdout.pipe(out);
+        child.stderr.pipe(out);
+
+        STREAMER_RENDER_JOB = {
+          proc: child,
+          code: undefined,
+          startedAt: Date.now(),
+          logPath,
+          resultFile,
+          jobFile,
+          id
+        };
+        child.on('close', code => {
+          STREAMER_RENDER_JOB.code = code;
+          STREAMER_RENDER_JOB.finishedAt = Date.now();
+          out.end();
+          try { fs.unlinkSync(jobFile); } catch {}
+        });
+        return json(res, 200, { ok: true, started: true, id });
+      });
+      return;
+    }
+
+    if (p === '/api/streamer/render/status' && req.method === 'GET') {
+      const job = STREAMER_RENDER_JOB;
+      let result = null;
+      try {
+        if (job && job.code !== undefined && fs.existsSync(job.resultFile)) {
+          result = JSON.parse(fs.readFileSync(job.resultFile, 'utf8'));
+          if (result && result.ok) {
+            const id = encodeURIComponent(result.id);
+            result.video_url = '/video/streamer/' + id + '/' + encodeURIComponent(result.final_file);
+            result.download_url = result.export_file
+              ? '/download/streamer-ready/' + encodeURIComponent(result.export_file)
+              : '/download/streamer/' + id + '/' + encodeURIComponent(result.final_file);
+            result.source_download_url = '/download/streamer/' + id + '/' + encodeURIComponent(result.source_file);
+            result.ready_folder = 'output\\FINAL_STREAMER_CLIPS';
+          }
+        }
+      } catch {}
+      const log = job && job.logPath ? tailFile(job.logPath, 24000) : '';
+      return json(res, 200, {
+        running: !!(job && job.code === undefined),
+        code: job ? job.code : null,
+        elapsed_s: job ? Math.round(((job.code !== undefined && job.finishedAt ? job.finishedAt : Date.now()) - job.startedAt) / 1000) : null,
+        log,
+        progress: parseOverall(log),
+        result
+      });
+    }
+
     // POST /api/create — phase 1: subtitle + AI highlights (seperti bot)
     if (p === '/api/create' && req.method === 'POST') {
       if (CREATE_JOB && CREATE_JOB.code === undefined) return json(res, 409, { error: 'Analisis masih berjalan' });
@@ -1141,10 +2265,10 @@ except Exception as e:
       let body = '';
       req.on('data', c => body += c); req.on('end', () => {
         let o = {}; try { o = JSON.parse(body || '{}'); } catch {}
-        if (!fs.existsSync(COOKIES_FILE)) return json(res, 400, { error: 'Belum ada cookies' });
+        if (!fs.existsSync(COOKIES_FILE)) return json(res, 400, { error: 'Файл cookies.txt ещё не загружен' });
         const url = String(o.url || 'https://www.youtube.com/watch?v=jNQXAC9IVRw').trim() || 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
-        const args = ['--cookies', COOKIES_FILE, '--dump-single-json', '--no-warnings', '--skip-download', '--socket-timeout', '15', url];
-        const child = execFile('/usr/local/bin/yt-dlp', args, { timeout: 60000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        const args = ['-m', 'yt_dlp', '--cookies', COOKIES_FILE, '--dump-single-json', '--no-warnings', '--skip-download', '--socket-timeout', '15', url];
+        const child = execFile(PY, args, { timeout: 60000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
           if (err) {
             const msg = String(stderr || err.message || '');
             const needsAuth = /Sign in to confirm|confirm your identity|Sign in to YouTube|LOGIN_REQUIRED|"status": *"fail"/i.test(msg);
@@ -1152,8 +2276,8 @@ except Exception as e:
               ok: false,
               auth: needsAuth ? 'gagal' : 'tidak-yakin',
               message: needsAuth
-                ? 'Cookies TIDAK valid — yt-dlp butuh login (YouTube minta verifikasi). Export cookies baru dari browser yang sudah login.'
-                : 'yt-dlp gagal menjalankan test: ' + msg.split('\n').slice(-3).join(' '),
+                ? 'Cookies недействительны — YouTube требует повторную авторизацию. Экспортируйте свежие cookies из браузера, где выполнен вход в YouTube.'
+                : 'Не удалось проверить cookies через yt-dlp: ' + msg.split('\n').slice(-3).join(' '),
               detail: msg.split('\n').slice(-8),
             });
           }
@@ -1828,4 +2952,21 @@ except Exception as e:
   }
 });
 
-server.listen(PORT, () => console.log(`http://localhost:${PORT}  (auth: password)`));
+// Prevent orphaned Video2X processes on Ctrl+C or server shutdown.
+// Other unrelated Auto Clipper jobs keep their existing lifecycle rules.
+process.once('SIGINT', () => {
+  stopFilmProcessTree(FILM_RENDER_JOB);
+  stopFilmProcessTree(FILM_HIGHLIGHTS_JOB);
+  process.exit(130);
+});
+process.once('SIGTERM', () => {
+  stopFilmProcessTree(FILM_RENDER_JOB);
+  stopFilmProcessTree(FILM_HIGHLIGHTS_JOB);
+  process.exit(0);
+});
+process.on('exit', () => {
+  stopFilmProcessTree(FILM_RENDER_JOB);
+  stopFilmProcessTree(FILM_HIGHLIGHTS_JOB);
+});
+
+server.listen(PORT, () => console.log(`http://localhost:${PORT}  (auth: disabled)`));
