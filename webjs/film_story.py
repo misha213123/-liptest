@@ -183,6 +183,31 @@ def select_story(candidates, count, mode):
         else:
             # Do not silently mix unrelated arcs.
             candidates=sorted(candidates,key=lambda x:-x["score"])[:1]
+    if mode == "series":
+        # Prefer a coherent chronological chain over isolated viral scores.
+        ordered = sorted(candidates,key=lambda x:(x["start"],x["end"]))[:200]
+        dp = {}
+        for j,item in enumerate(ordered):
+            dp[(1,j)] = (item["score"],[j])
+            for i,previous in enumerate(ordered[:j]):
+                if previous["end"] > item["start"]:
+                    continue
+                gap = item["start"]-previous["end"]
+                same = bool(item.get("thread")) and str(item["thread"]).casefold().strip()==str(previous.get("thread","")).casefold().strip()
+                bonus = (16 if same else 0) + max(0,14-gap/3) - min(35,gap/8)
+                for k in range(1,count):
+                    if (k,i) not in dp:
+                        continue
+                    score,chain = dp[(k,i)]
+                    proposed = score+item["score"]+bonus
+                    if (k+1,j) not in dp or proposed>dp[(k+1,j)][0]:
+                        dp[(k+1,j)]=(proposed,chain+[j])
+        if dp:
+            _, chain=max(dp.values(),key=lambda x:x[0])
+            result=[dict(ordered[j]) for j in chain]
+            for i,item in enumerate(result,1):
+                item.update(rank=i,part=i)
+            return result
     result=[]
     for item in sorted(candidates,key=lambda x:(-x["score"],x["start"])):
         if any(item["start"] < x["end"] and item["end"] > x["start"] for x in result):

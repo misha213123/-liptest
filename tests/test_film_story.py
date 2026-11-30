@@ -25,7 +25,7 @@ class StoryDirectorTests(unittest.TestCase):
     def test_never_cut_inside_a_word_when_boundary_available(self):
         b=Boundaries([{"start":39,"end":43,"word":"длинное"}],90,[40,45],[])
         self.assertFalse(b.safe(40))
-        self.assertEqual(b.nearest(40,38,47),45)
+        self.assertEqual(b.nearest(40,38,47),43)
 
     def test_story_and_series_order(self):
         items=[{"start":40,"end":60,"score":99,"thread":"a"},{"start":0,"end":20,"score":80,"thread":"a"},

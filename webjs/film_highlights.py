@@ -337,7 +337,7 @@ def _model_response(client, rows: list[dict], settings: dict) -> list:
             ],
             response_format={"type": "json_object"},
             temperature=0.2,
-            max_completion_tokens=2500,
+            max_completion_tokens=2500 if mode=="legacy" else 4500,
                 timeout=180,
             )
         response = _request_with_rate_retry(request_rank, "Поиск интересных сцен")
