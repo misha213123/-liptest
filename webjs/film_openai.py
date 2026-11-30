@@ -38,6 +38,69 @@ def _nonempty(candidate) -> str:
     return str(candidate or "").strip() if isinstance(candidate, str) else ""
 
 
+def _dotenv_key(path: Path) -> str:
+    """Read only the dedicated local key, without executing dotenv content."""
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    for line in lines:
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        name, sep, value = line.partition("=")
+        if not sep or name.strip() != "OPENAI_API_KEY":
+            continue
+        value = value.strip()
+        if value[:1] in ("'", '"'):
+            quote = value[0]
+            end = value.find(quote, 1)
+            if end < 0:
+                continue
+            value = value[1:end]
+        else:
+            value = value.split("#", 1)[0].strip()
+        if value.startswith("sk-") and not any(ch.isspace() for ch in value):
+            return value
+    return ""
+
+
+_RATE_CODES = {"rate_limit_exceeded", "requests", "tokens"}
+_QUOTA_MESSAGES = {
+    "insufficient_quota": "Недостаточная квота API. Проверь организацию и проект ключа.",
+    "credit_balance_exhausted": "У организации ключа закончились API-кредиты.",
+    "organization_usage_limit_exceeded": "Достигнут лимит использования организации.",
+    "organization_spend_limit_exceeded": "Достигнут лимит расходов организации.",
+    "project_spend_limit_exceeded": "Достигнут лимит расходов проекта.",
+}
+
+
+def api_error_kind(exc: Exception) -> str:
+    """Return only recognized provider codes; never expose raw bodies or keys."""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        nested = body.get("error")
+        if isinstance(nested, dict):
+            body = nested
+    else:
+        body = {}
+    known = _RATE_CODES | set(_QUOTA_MESSAGES)
+    for value in (body.get("code"), getattr(exc, "code", None),
+                  body.get("type"), getattr(exc, "type", None)):
+        if isinstance(value, str) and value in known:
+            return value
+    return ""
+
+
+def describe_429(exc: Exception) -> str:
+    kind = api_error_kind(exc)
+    if kind in _QUOTA_MESSAGES:
+        return f"HTTP 429 [{kind}]: {_QUOTA_MESSAGES[kind]} Повтор запроса не устранит ограничение."
+    if kind in _RATE_CODES:
+        return f"HTTP 429 [{kind}]: временный лимит частоты запросов или токенов OpenAI."
+    return "HTTP 429 [причина не указана]: ограничение API. Проверь лимиты проекта и организации."
+
+
 def find_api_key(root: Path | None = None) -> tuple[str, str]:
     """Read a dedicated key, then safely reuse a previously saved OpenAI key.
 
@@ -51,6 +114,10 @@ def find_api_key(root: Path | None = None) -> tuple[str, str]:
 
     if root is None:
         root = Path(__file__).resolve().parents[1]
+    dotenv_key = _dotenv_key(Path(root) / ".env")
+    if dotenv_key:
+        return dotenv_key, ".env:OPENAI_API_KEY"
+
     config_path = Path(root) / "config.json"
     if not config_path.is_file():
         return "", ""
@@ -220,7 +287,7 @@ def transcribe_openai(
         if status in (401, 403):
             reason = "ключ отклонён или нет доступа к модели."
         elif status == 429:
-            reason = "лимит запросов или недостаточно средств API."
+            reason = describe_429(exc)
         elif status in (400, 413):
             reason = "неподдерживаемый аудиофайл или слишком большой запрос."
         elif status is not None:

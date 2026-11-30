@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from film_render import ROOT, FFMPEG, authorized_input, probe, run
-from film_openai import find_api_key, normalise_words
+from film_openai import find_api_key, normalise_words, api_error_kind, describe_429
 from film_transcript_cache import episode_cache_directory
 
 OUT = ROOT / "output" / "film_highlights"
@@ -79,7 +79,7 @@ def _safe_ai_error(exc: Exception, step: str) -> RuntimeError:
     if code in (401, 403):
         message = "OpenAI отклонил ключ или нет доступа к модели."
     elif code == 429:
-        message = "Достигнут лимит запросов OpenAI или закончился API-баланс."
+        message = describe_429(exc)
     elif code == 413:
         message = "Слишком большой аудиофрагмент."
     elif code is not None:
@@ -87,6 +87,31 @@ def _safe_ai_error(exc: Exception, step: str) -> RuntimeError:
     else:
         message = "Ошибка соединения с OpenAI или превышено время ожидания."
     return RuntimeError(step + ": " + message)
+
+
+def _request_with_rate_retry(request, step: str):
+    """Retry only explicit transient rate limits; do not retry billing failures."""
+    for attempt in range(3):
+        try:
+            return request()
+        except Exception as exc:
+            kind = api_error_kind(exc)
+            if getattr(exc, "status_code", None) != 429 or kind not in (
+                "rate_limit_exceeded", "requests", "tokens"
+            ) or attempt == 2:
+                raise _safe_ai_error(exc, step) from None
+            delay = 5 * (2 ** attempt)
+            headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
+            try:
+                retry_after = float(headers.get("retry-after", delay))
+                if math.isfinite(retry_after):
+                    delay = max(delay, retry_after)
+            except (TypeError, ValueError):
+                pass
+            if delay > 60:
+                raise _safe_ai_error(exc, step) from None
+            print(f"[api] {step}: временный лимит {kind}; повтор через {delay:.0f} с.", flush=True)
+            time.sleep(delay)
 
 
 def transcribe_episode(
@@ -132,11 +157,15 @@ def transcribe_episode(
             }
             if language != "auto":
                 params["language"] = language
-            try:
+            first_attempt = True
+            def request_audio():
+                nonlocal first_attempt
+                current = active_client if first_attempt or not callable(client) else client()
+                first_attempt = False
+                # A retry must reopen the stream, not resend an exhausted file.
                 with wav.open("rb") as voice:
-                    response = active_client.audio.transcriptions.create(file=voice, **params)
-            except Exception as exc:
-                raise _safe_ai_error(exc, "Распознавание речи") from None
+                    return current.audio.transcriptions.create(file=voice, **params)
+            response = _request_with_rate_retry(request_audio, "Распознавание речи")
             words = [
                 {
                     "start": round(float(w.start) + offset, 3),
@@ -265,8 +294,10 @@ def _model_response(client, rows: list[dict], settings: dict) -> list:
         "Временные границы и длина должны соответствовать параметрам."
     )
     try:
-        response = client.chat.completions.create(
-            model=model,
+        def request_rank():
+            active_client = client() if callable(client) else client
+            return active_client.chat.completions.create(
+                model=model,
             messages=[
                 {"role": "system", "content": instruction},
                 {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
@@ -274,9 +305,12 @@ def _model_response(client, rows: list[dict], settings: dict) -> list:
             response_format={"type": "json_object"},
             temperature=0.2,
             max_completion_tokens=2500,
-            timeout=180,
-        )
+                timeout=180,
+            )
+        response = _request_with_rate_retry(request_rank, "Поиск интересных сцен")
         value = json.loads(str(response.choices[0].message.content or "{}"))
+    except RuntimeError:
+        raise
     except Exception as exc:
         raise _safe_ai_error(exc, "Поиск интересных сцен") from None
     if not isinstance(value, dict) or not isinstance(value.get("clips"), list):
@@ -326,9 +360,10 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
             raise RuntimeError("В кэше нет всех данных для этих настроек. "
                                "Разреши платный анализ, только если он действительно нужен.")
         if client is None:
-            key, _ = find_api_key()
+            key, key_source = find_api_key()
             if not key:
                 raise RuntimeError("Для новых результатов нужен OpenAI API-ключ.")
+            print(f"[api] OpenAI key source: {key_source} (key hidden)", flush=True)
             factory = client_factory
             if factory is None:
                 from openai import OpenAI
@@ -367,7 +402,7 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
         value = 59 + int(26 * i / len(blocks))
         if saved is None:
             report(f"OpenAI оценивает новые сцены: часть {i+1}/{len(blocks)}", value)
-            saved = _model_response(get_client(), blocks[block], settings)
+            saved = _model_response(get_client, blocks[block], settings)
             write_json_cache(block_path, saved)
         else:
             report(f"♻ Оценки сцен из кэша: часть {i+1}/{len(blocks)}", value)

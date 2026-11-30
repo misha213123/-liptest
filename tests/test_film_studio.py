@@ -1078,6 +1078,20 @@ class FilmOpenAISubtitlesTests(unittest.TestCase):
                 self.assertTrue(data["configured"])
                 self.assertNotIn(key, str(data))
 
+    def test_dotenv_key_precedes_config_without_exposing_secret(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from film_openai import find_api_key, availability
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            (root / ".env").write_text('OPENAI_API_KEY="sk-LOCAL-TEST"\n', encoding="utf-8")
+            (root / "config.json").write_text('{"openai_api_key":"sk-OLD-TEST"}', encoding="utf-8")
+            self.assertEqual(find_api_key(root), ("sk-LOCAL-TEST", ".env:OPENAI_API_KEY"))
+            self.assertNotIn("sk-LOCAL-TEST", str(availability(root)))
+            with patch.dict(os.environ, {"OPENAI_API_KEY":"sk-ENV-TEST"}):
+                self.assertEqual(find_api_key(root), ("sk-ENV-TEST", "OPENAI_API_KEY"))
+
     def test_reuses_saved_official_openai_key_but_not_openrouter(self):
         import os
         import json
@@ -1262,6 +1276,27 @@ class FilmOpenAIMaxTests(unittest.TestCase):
 
 
 class FilmHighlightDiscoveryTests(unittest.TestCase):
+    def test_rate_limit_retry_and_quota_diagnostics(self):
+        from unittest.mock import Mock, patch
+        from film_highlights import _request_with_rate_retry
+        class ApiError(Exception):
+            status_code = 429
+            def __init__(self, code):
+                super().__init__("private sk-SECRET")
+                self.body = {"error": {"code": code}}
+        request = Mock(side_effect=[ApiError("rate_limit_exceeded"), "ok"])
+        with patch("film_highlights.time.sleep") as sleep:
+            self.assertEqual(_request_with_rate_retry(request, "speech"), "ok")
+            self.assertEqual(request.call_count, 2)
+            sleep.assert_called_once_with(5)
+        request = Mock(side_effect=ApiError("project_spend_limit_exceeded"))
+        with patch("film_highlights.time.sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "project_spend_limit_exceeded") as exc:
+                _request_with_rate_retry(request, "speech")
+            self.assertNotIn("sk-SECRET", str(exc.exception))
+            self.assertEqual(request.call_count, 1)
+            sleep.assert_not_called()
+
     def test_highlight_settings_are_bounded(self):
         from film_highlights import validate_settings
         self.assertEqual(validate_settings({})["count"], 6)
