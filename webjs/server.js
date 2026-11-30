@@ -182,6 +182,11 @@ let FILM_DETAIL_INSTALLING = false;
 
 // Film Studio uses Python -> FFmpeg -> Video2X subprocesses. Killing only
 // Python on Windows leaves the heavy Vulkan child running after Ctrl+C.
+function filmRenderElapsedMs(job) {
+  if (!job) return null;
+  if (Number.isFinite(job.elapsedMs)) return job.elapsedMs;
+  return Math.max(0, Number((process.hrtime.bigint() - job.startedMono) / 1000000n));
+}
 function stopFilmProcessTree(job) {
   if (!job || job.code !== undefined || !job.proc || !job.proc.pid) return false;
   job.cancelled = true;
@@ -1908,19 +1913,23 @@ except Exception as e:
         const proc = spawn(PY, [path.join(__dirname, 'film_render.py'), jobFile, resultFile], {
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
         });
-        proc.stdout.pipe(out); proc.stderr.pipe(out);
-        FILM_RENDER_JOB = { proc, code: undefined, startedAt: Date.now(), logPath, resultFile, id };
+        proc.stdout.pipe(out, { end: false }); proc.stderr.pipe(out, { end: false });
+        const job = { proc, code: undefined, startedAt: Date.now(), startedMono: process.hrtime.bigint(), logPath, resultFile, id };
+        FILM_RENDER_JOB = job;
         proc.on('error', err => {
-          FILM_RENDER_JOB.code = -1;
-          fs.appendFileSync(logPath, '\n' + err.message + '\n');
+          job.elapsedMs = filmRenderElapsedMs(job);
+          job.finishedAt = Date.now();
+          job.code = -1;
+          out.write('\n' + err.message + '\n');
         });
         proc.on('close', code => {
-          FILM_RENDER_JOB.code = code;
-          FILM_RENDER_JOB.finishedAt = Date.now();
-          if (FILM_RENDER_JOB.cancelled) {
-            fs.appendFileSync(logPath, '\n[film] Job cancelled; render process tree terminated.\n');
+          job.elapsedMs = filmRenderElapsedMs(job);
+          job.finishedAt = job.finishedAt || Date.now();
+          if (job.code === undefined) job.code = code;
+          if (job.cancelled) {
+            out.write('\n[film] Job cancelled; render process tree terminated.\n');
           }
-          out.end();
+          out.end('\n[film] Elapsed render time: ' + (job.elapsedMs / 1000).toFixed(3) + ' s\n');
           try { fs.unlinkSync(jobFile); } catch {}
         });
         return json(res, 200, { ok: true, started: true, id });
@@ -1967,6 +1976,8 @@ except Exception as e:
         && /Запускаю Video2X|Video2X: AI|Video2X: RIFE|AI Detail Restore|Клип готов/.test(log);
       return json(res, 200, {
         prepared_url: preparedReady ? '/video/film/' + job.id + '/film_prepared.mp4' : null,
+        id: job ? job.id : null,
+        elapsed_ms: filmRenderElapsedMs(job),
         running: !!(job && job.code === undefined),
         code: job ? job.code : null,
         progress: parseOverall(log),

@@ -121,6 +121,11 @@
     .batch-toolbar{margin:12px 0}
     .batch-entry{display:grid;grid-template-columns:1fr auto;gap:8px;border-top:1px solid var(--line);padding:10px 0}
     .batch-entry progress{grid-column:1/-1}
+    .render-clock{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;margin:9px 0;border:1px solid #684330;border-radius:8px;background:#30221d;color:#ffca9b;font-size:12px}
+    .render-clock strong,.clip-render-clock{font-variant-numeric:tabular-nums;font-weight:600}
+    .render-clock strong{font-size:19px;color:#ffb36b}
+    .clip-render-clock{grid-column:1/-1;font-size:12px;color:#ffc18a}
+    #renderElapsed[hidden]{display:none}
     .batch-entry a{color:#ffc18a}
     .moment-select{display:flex;align-items:center;gap:8px;margin:9px 0}
     @media(min-width:1000px){.studio-main>section[data-studio-panel]{max-height:calc(100vh - 185px);overflow:auto;scrollbar-width:thin}}
@@ -574,6 +579,7 @@
         <button id="renderAllBtn" type="button" disabled>Рендер всех частей</button>
         <button id="cancelFilmBtn" type="button" class="secondary" disabled style="width:100%;margin-top:8px">Остановить рендер</button>
         </div>
+        <div id="renderElapsed" class="render-clock" hidden><span id="renderElapsedLabel">Время рендера клипа</span><strong id="renderElapsedValue">00:00:00</strong></div>
         <div id="renderQueue" aria-live="polite"></div>
         <p class="hint">Очередь рендерится последовательно. Не закрывай вкладку; остановка прекращает текущий и последующие клипы.</p>
         <div id="renderStatus" class="status muted" role="status"></div>
@@ -1519,10 +1525,23 @@ function buildRenderPayload(start,end){
   };
 }
 const pausePoll=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function formatRenderElapsed(ms){
+  const seconds=Math.max(0,Math.floor((Number(ms)||0)/1000));
+  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
+function updateRenderClock(entry,index,total,ms,finished=false){
+  if(typeof ms!=='number'||!Number.isFinite(ms)||ms<0)return;
+  const time=formatRenderElapsed(ms);
+  entry.clock.textContent=(finished?'Затрачено: ':'Прошло: ')+time;
+  $('renderElapsed').hidden=false;
+  $('renderElapsedLabel').textContent=(finished?'Затрачено на клип ':'Время рендера клипа ')+index+'/'+total;
+  $('renderElapsedValue').textContent=time;
+}
 async function renderOne(payload,entry,index,total){
   busy=true;preparedPreviewShown=false;
   $('cancelFilmBtn').disabled=false;
   $('renderProgress').hidden=false;$('renderLog').hidden=false;$('renderProgress').value=0;
+  updateRenderClock(entry,index,total,0);
   status('renderStatus','Запуск клипа '+index+' из '+total+'...');
   const r=await fetch('/api/film/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'Ошибка запуска');
@@ -1531,6 +1550,8 @@ async function renderOne(payload,entry,index,total){
     await pausePoll(1300);
     const response=await fetch('/api/film/render/status',{cache:'no-store'});
     const state=await response.json();if(!response.ok)throw new Error(state.error||'Ошибка статуса');
+    if(state.id!==j.id)throw new Error('Получен статус другой задачи.');
+    updateRenderClock(entry,index,total,state.elapsed_ms,!state.running);
     $('renderLog').textContent=state.log||'';
     const pct=Math.max(0,Math.min(100,Number(state.progress)||0));
     $('renderProgress').value=((index-1)*100+pct)/total;
@@ -1563,20 +1584,23 @@ async function runRenderQueue(items){
   queueRunning=true;queueCancelled=false;busy=true;
   $('renderBtn').disabled=true;updateBatchButtons();
   $('findHighlightsBtn').disabled=true;
-  $('renderQueue').replaceChildren();$('download').hidden=true;
+  $('renderQueue').replaceChildren();$('download').hidden=true;$('renderElapsed').hidden=true;
   const entries=jobs.map(({h},i)=>{
     const node=document.createElement('div');node.className='batch-entry';
     const title=document.createElement('strong');title.textContent=(i+1)+'. '+(h.title||formatHighlightTime(h.start)+' – '+formatHighlightTime(h.end));
     const state=document.createElement('span');state.textContent='В очереди';
     const progress=document.createElement('progress');progress.max=100;progress.value=0;
-    node.append(title,state,progress);$('renderQueue').append(node);return {node,status:state,progress,part:h.part||null};
+    const clock=document.createElement('span');clock.className='clip-render-clock';clock.textContent='Время: —';
+    node.append(title,state,progress,clock);$('renderQueue').append(node);return {node,status:state,progress,clock,part:h.part||null};
   });
   let completed=0,failed=0;
   try{
     for(let i=0;i<jobs.length;i++){
       if(queueCancelled)break;
       try{await renderOne(jobs[i].payload,entries[i],i+1,jobs.length);completed++}
-      catch(err){entries[i].status.textContent=queueCancelled?'Остановлено':'Ошибка: '+err.message;failed++;if(queueCancelled)break;
+      catch(err){entries[i].status.textContent=queueCancelled?'Остановлено':'Ошибка: '+err.message;
+        if(entries[i].clock.textContent.startsWith('Прошло:'))entries[i].clock.textContent+=' (итог не подтверждён)';
+        failed++;if(queueCancelled)break;
         // A transport failure may leave a server job running. Do not start
         // another job until the status endpoint confirms it is idle.
         try{const response=await fetch('/api/film/render/status',{cache:'no-store'});if(!response.ok||(await response.json()).running)break}catch{break}
