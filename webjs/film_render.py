@@ -360,12 +360,45 @@ def _curve(points, axis: int, size: int, crop_size: int) -> str:
         return str(max(0, (size-crop_size)//2))
     trajectory = [(t, int(max(0, min(size - crop_size, centre - crop_size / 2))))
                   for t, *xy in points for centre in [xy[axis]]]
-    expr = str(trajectory[-1][1])
-    for (t0, v0), (t1, v1) in reversed(list(zip(trajectory[:-1], trajectory[1:]))):
+    # Balanced branches preserve the interpolation without exceeding the
+    # FFmpeg expression parser's recursion limit on long clips.
+    segments = []
+    for (t0, v0), (t1, v1) in zip(trajectory[:-1], trajectory[1:]):
         gap = max(0.001, t1 - t0)
         motion = str(v0) if v0 == v1 else f"({v0}+({v1-v0})*(t-{t0:.3f})/{gap:.3f})"
-        expr = f"if(lt(t,{t1:.3f}),{motion},{expr})"
-    return expr
+        segments.append((t1, motion))
+    segments.append((float("inf"), str(trajectory[-1][1])))
+
+    def tree(lo, hi):
+        if hi - lo == 1:
+            return segments[lo][1]
+        mid = (lo + hi) // 2
+        return f"if(lt(t,{segments[mid-1][0]:.3f}),{tree(lo, mid)},{tree(mid, hi)})"
+
+    return tree(0, len(segments))
+
+
+def blur_canvas_dimensions(ratio, size):
+    if ratio not in ASPECT_PRESETS:
+        raise ValueError("Неизвестный формат холста.")
+    w, h = ASPECT_PRESETS[ratio]
+    w, h = round(w * size / 1080), round(h * size / 1080)
+    return w + w % 2, h + h % 2
+
+
+def blur_canvas_filter(iw, ih, w, h, strength=35):
+    """Fit the sharp frame inside a canvas; fill only margins with blurred video."""
+    fit = min(w / iw, h / ih)
+    fw = max(2, min(w, int(iw * fit / 2) * 2))
+    fh = max(2, min(h, int(ih * fit / 2) * 2))
+    sigma = max(1, min(80, int(strength)))
+    return (
+        f"split=2[background][foreground];"
+        f"[background]scale={w}:{h}:force_original_aspect_ratio=increase:"
+        f"force_divisible_by=2,crop={w}:{h},gblur=sigma={sigma},setsar=1[bg];"
+        f"[foreground]scale={fw}:{fh}:flags=lanczos,setsar=1[fg];"
+        f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p"
+    )
 
 
 def _make_subtitles(
@@ -831,6 +864,20 @@ def render(job: dict) -> dict:
     if not dest.is_file() or dest.stat().st_size < 100_000:
         raise RuntimeError("Файл рендера не создан.")
     finished = probe(dest)
+    if job.get("blur_background") is True:
+        canvas_w, canvas_h = blur_canvas_dimensions(str(job.get("canvas_ratio") or "9:16"), size)
+        if (finished["width"], finished["height"]) != (canvas_w, canvas_h):
+            progress("Заполняю поля размытым видео", 98)
+            canvas_output = out / "film_canvas.mp4"
+            graph = blur_canvas_filter(finished["width"], finished["height"], canvas_w, canvas_h,
+                                       job.get("blur_strength", 35))
+            encode_with_progress([
+                FFMPEG, "-hide_banner", "-y", "-nostdin", "-i", str(dest),
+                "-vf", graph, "-c:v", "libx264", "-preset", "medium", "-crf", "15",
+                "-c:a", "copy", "-movflags", "+faststart", str(canvas_output),
+            ], duration, progress_start=98, progress_span=1)
+            canvas_output.replace(dest)
+            finished = probe(dest)
     progress("Клип готов", 100)
     return {
         "ok": True, "id": job_id, "file": "final.mp4",
