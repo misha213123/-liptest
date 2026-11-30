@@ -20,8 +20,20 @@ def scene_times(source, ffmpeg, run):
         r"pts_time:([0-9]+(?:\.[0-9]+)?)", result.stderr or "")))
 
 
+def pause_times(source, ffmpeg, run):
+    """Estimate quiet audio intervals locally when there is no transcript."""
+    result = run([ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "info",
+                  "-i", str(source), "-vn", "-af",
+                  "silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"],
+                 timeout=1200)
+    pauses = []
+    for end, length in re.findall(r"silence_end:\s*([0-9.]+)\s*\|\s*silence_duration:\s*([0-9.]+)", result.stderr or ""):
+        pauses.append(float(end)-float(length)/2)
+    return pauses
+
+
 class Boundaries:
-    def __init__(self, words, duration, scenes=()):
+    def __init__(self, words, duration, scenes=(), pauses=()):
         self.duration = duration
         clean = []
         for word in words:
@@ -51,6 +63,8 @@ class Boundaries:
                 self.add(b, 3)
         for t in scenes:
             self.add(t, 3)
+        for t in pauses:
+            self.add(t, 4)
         self.times = sorted(self.points)
 
     def safe(self, t):
@@ -73,9 +87,10 @@ class Boundaries:
         # edge rather than slicing a word, provided it fits the duration.
         i = bisect.bisect_left(self.starts, low)
         j = bisect.bisect_right(self.starts, high)
-        edges = [x for x in self.starts[i:j] if self.safe(x)]
+        edges = [round(x,2) for x in self.starts[i:j] if self.safe(round(x,2)) and low <= round(x,2) <= high]
         if i:
             end = self.words[i-1][1]
+            end = math.ceil(end*100)/100
             if low <= end <= high and self.safe(end):
                 edges.append(end)
         if edges:
@@ -89,7 +104,7 @@ def adjust_candidate(raw, boundaries, minimum, maximum, ending):
         return None
     try:
         start, end = float(raw["start"]), float(raw["end"])
-        payoff = float(raw.get("payoff", end))
+        payoff = float(raw["payoff"])
     except (ValueError,TypeError,KeyError):
         return None
     if not all(map(math.isfinite,(start,end,payoff))) or not 0 <= start < end <= boundaries.duration+2:
@@ -143,13 +158,13 @@ def full_episode(duration, minimum, maximum, boundaries):
             end = boundaries.nearest(target,low,high)
             if end is None:
                 end = round(min(high,max(low,target)),2)
-                forced = not boundaries.safe(end)
+                forced = True
         end = round(end,2)
         parts.append({"start":start,"end":end,"duration":round(end-start,2),
                       "title":f"Часть {i+1:03d}","rank":i+1,"part":i+1,
                       "score":None,"category":"episode",
                       "reason":"Последовательное продолжение серии. " +
-                          ("Внимание: нет безопасной границы в допустимой длительности." if forced else "Граница выбрана по доступным локальным признакам."),
+                          ("Внимание: нет обнаруженной естественной границы в допустимой длительности." if forced else "Граница выбрана по доступным локальным признакам."),
                       "quote":"","boundary":"forced" if forced else "local"})
         start=end
     return parts

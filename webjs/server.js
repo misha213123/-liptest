@@ -354,14 +354,14 @@ function _listSessions() {
     .filter(Boolean);
 }
 
-function sendFile(req, res, fp, download) {
+function sendFile(req, res, fp, download, downloadName) {
   if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) return json(res, 404, { error: 'not found' });
   const size = fs.statSync(fp).size;
   const range = req.headers.range;
   const base = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
   // inline wajib biar browser (terutama in-app/Telegram) MEMUTAR, bukan mendownload
   base['Content-Disposition'] = download
-    ? `attachment; filename="${path.basename(fp).replace(/"/g, '')}"`
+    ? `attachment; filename="${(downloadName || path.basename(fp)).replace(/"/g, '')}"`
     : `inline; filename="${path.basename(fp).replace(/"/g, '')}"`;
   if (range) {
     const m = range.match(/bytes=(\d*)-(\d*)/);
@@ -1980,7 +1980,9 @@ except Exception as e:
       if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) {
         return json(res, 404, { error: 'Клип не найден.' });
       }
-      return sendFile(req, res, fp, filmOutput[1] === 'download');
+      const part = u.searchParams.get('part') || '';
+      const numbered = /^\d{1,4}$/.test(part) && Number(part)>0 ? 'part_'+part.padStart(3,'0')+'.mp4' : undefined;
+      return sendFile(req, res, fp, filmOutput[1] === 'download', numbered);
     }
 
     // POST /api/streamer/analyze — optionally download/analyze only a selected VOD range.

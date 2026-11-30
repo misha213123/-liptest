@@ -253,7 +253,7 @@
           <button id="cancelHighlightsBtn" type="button" class="secondary" disabled>Остановить поиск</button>
         </div>
         <label class="toggle" style="margin-top:12px"><input id="allowPaidHighlights" type="checkbox"> Разрешить платный анализ, если нужных данных нет в кэше</label>
-        <p class="hint">Новые сюжетные оценки могут потребовать API. Расшифровка и результаты сохраняются. Режим всей серии работает без API: использует доступные паузы из кэша и смены кадров.</p>
+        <p class="hint">Новые сюжетные оценки могут потребовать API. Расшифровка и результаты сохраняются. Режим всей серии работает без API: использует паузы речи из кэша, тихие интервалы звука и смены кадров.</p>
         <div id="highlightsStatus" class="status muted" role="status"></div>
         <progress id="highlightsProgress" max="100" value="0" hidden></progress>
         <pre id="highlightsLog" hidden></pre>
@@ -1005,7 +1005,7 @@ function updateStoryMode(){
   $('allowPaidHighlights').disabled=full;
   if(full)$('allowPaidHighlights').checked=false;
   if(mode==='complete')$('storyEnding').value='complete';
-  $('storyModeHint').textContent=({series:'Связанные сцены по хронологии; второстепенные эпизоды могут быть пропущены.',complete:'Самостоятельные сцены с развязкой, не посреди кульминации.',story:'Выбор одной линии по диалогам; при желании укажи персонажа или конфликт.',full:'Вся серия без пропусков. Число частей рассчитывается автоматически; без расшифровки паузы речи неизвестны.',legacy:'Старый алгоритм и ранее сохранённые результаты.'})[mode];
+  $('storyModeHint').textContent=({series:'Связанные сцены по хронологии; второстепенные эпизоды могут быть пропущены.',complete:'Самостоятельные сцены с развязкой, не посреди кульминации.',story:'Выбор одной линии по диалогам; при желании укажи персонажа или конфликт.',full:'Вся серия без пропусков. Число частей рассчитывается автоматически; без расшифровки используются тихие интервалы звука, а не точные границы слов.',legacy:'Старый алгоритм и ранее сохранённые результаты.'})[mode];
 }
 $('storyMode').onchange=updateStoryMode;
 updateStoryMode();
@@ -1117,7 +1117,7 @@ function displayFilmHighlights(data) {
     const head=document.createElement('header');
     const left=document.createElement('div');
     const title=document.createElement('h3');
-    title.textContent=(h.part?'Часть '+String(h.part).padStart(3,'0'):'Момент '+h.rank)+' · '+h.title;
+    title.textContent=h.category==='episode'?h.title:(h.part?'Часть '+String(h.part).padStart(3,'0'):'Момент '+h.rank)+' · '+h.title;
     const when=document.createElement('small');
     when.textContent=formatHighlightTime(h.start)+' – '+formatHighlightTime(h.end)+
       ' · '+Math.round(h.duration)+' сек · '+(h.category||'диалог');
@@ -1152,7 +1152,7 @@ function displayFilmHighlights(data) {
   updateBatchButtons();
   status('highlightsStatus',(data.title||'Найдено')+': '+data.highlights.length+
     ' частей ('+Math.round(data.analyzed_seconds/60)+
-    ' мин анализа). '+(data.cached?'Из кэша, без повторных API-вызовов.':
+    ' мин анализа). '+(data.story_mode==='full'?'Локальная нарезка, 0 API-вызовов.':data.cached?'Из кэша, без повторных API-вызовов.':
     'Результат сохранён в кэше. Новых API-вызовов: '+(data.api_calls??'—')+'.'));
 }
 function finishFilmHighlightSearch(){
@@ -1290,7 +1290,7 @@ async function renderOne(payload,entry,index,total){
     $('resultVideo').src=result.video_url+'?v='+Date.now();$('resultVideo').hidden=false;
     $('captionSample').hidden=true;$('previewImage').hidden=true;$('emptyPreview').hidden=true;
     $('preview').style.aspectRatio=result.width+' / '+result.height;
-    $('download').href=result.download_url;$('download').hidden=false;
+    $('download').href=link.href;$('download').hidden=false;
     status('previewStatus',result.detail_restore?.warning||result.video2x?.warning||'Готовый MP4: '+result.width+'×'+result.height+' · '+Number(result.fps).toFixed(2)+' FPS');
     return result;
   }

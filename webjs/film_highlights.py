@@ -413,7 +413,7 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
         return client
 
     report("Проверяю локальный кэш исходной серии", 5)
-    from film_story import Boundaries, scene_times, full_episode, adjust_candidate, select_story
+    from film_story import Boundaries, scene_times, pause_times, full_episode, adjust_candidate, select_story
     scenes = []
     if settings["scene_cuts"]:
         scene_path = cachedir / "scene_cuts_v1.json"
@@ -428,13 +428,25 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
                 report("Смены кадров недоступны; использую доступные паузы", 7)
     if mode == "full":
         words = read_json_cache(cachedir / "transcript.json", list) or []
-        boundaries = Boundaries(words, duration, scenes)
+        pauses = []
+        if not words:
+            pause_path = cachedir / "audio_pauses_v1.json"
+            pauses = read_json_cache(pause_path, list)
+            if pauses is None:
+                report("Локально определяю тихие интервалы звука (без API)", 30)
+                try:
+                    pauses = pause_times(source, FFMPEG, run)
+                    write_json_cache(pause_path, pauses)
+                except Exception:
+                    pauses = []
+                    report("Аудиопаузы недоступны; использую смены кадров", 35)
+        boundaries = Boundaries(words, duration, scenes, pauses)
         selected = full_episode(duration,settings["min_duration"],settings["max_duration"],boundaries)
         report(f"Подготовлено {len(selected)} последовательных частей, 0 API-вызовов",100)
         return {"ok":True,"cached":False,"api_calls":0,"model":"local",
                 "source_seconds":duration,"analyzed_seconds":duration,
                 "words":len(words),"analysis_basis":"local_boundaries",
-                "story_mode":mode,"scene_cuts":len(scenes),
+                "story_mode":mode,"scene_cuts":len(scenes),"audio_pauses":len(pauses),
                 "input_id":str(job.get("input_id") or ""),"title":"Вся серия по частям",
                 "highlights":selected}
     words = transcribe_episode(
