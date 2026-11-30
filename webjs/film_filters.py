@@ -107,23 +107,29 @@ def manual_cleanup_filters(job: dict) -> tuple[list[str], list[str]]:
 
 
 def clean_hd_filters(job: dict) -> tuple[list[str], list[str]]:
-    """Fast non-neural cleanup: native-resolution denoise, then output sharpening.
-    Keep color controls shared by thumbnail and export; never add film grain.
+    """Detail-first cleanup: conservative denoise and native-resolution clarity.
+    Avoid wiping out skin texture in already compressed 480p/720p material.
+    Thumbnail and export use the same filters; never add artificial grain.
     """
     grain = _percent(job, "remove_grain") / 100
     blur = _percent(job, "remove_blur") / 100
     pre, post = [], []
     if grain:
-        # Avoid the extra deblock pass in clean HD; hqdn3d still suppresses noise.
-        pre.append(f"hqdn3d={10*grain:.2f}:{8*grain:.2f}:{14*grain:.2f}:{11*grain:.2f}")
+        # High temporal strengths smear faces across frames. Cap luma denoise
+        # at a conservative level even at 100%; prioritize texture over wax.
+        pre.append(f"hqdn3d={3*grain:.2f}:{2.5*grain:.2f}:{3.5*grain:.2f}:{3*grain:.2f}")
+    if blur:
+        # Sharpen real source pixels before upscale; avoid amplifying the
+        # interpolation softness by trying to sharpen only the 4K output.
+        pre.append(f"unsharp=3:3:{.95*blur:.3f}:3:3:0")
     # Disable legacy sharpness and grain defaults: only four visible controls.
     post.extend(color_filters({**job, "clean_hd": False, "remove_grain": 0,
                                "remove_blur": 0, "artifact_reduction": 0,
                                "denoise": 0, "microdetail": 0,
                                "sharpen": 0, "film_grain": 0}))
     if blur:
-        post.append(f"unsharp=5:5:{1.35*blur:.3f}:5:5:0")
-        post.append(f"unsharp=3:3:{.35*blur:.3f}:3:3:0")
+        # Light output edge refinement, not a second aggressive sharpening.
+        post.append(f"unsharp=5:5:{.40*blur:.3f}:5:5:0")
     return pre, post
 
 

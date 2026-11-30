@@ -378,15 +378,15 @@
         </div>
         <p class="hint">Основной кадр сохраняет выбранные пропорции, свободные поля холста заполняются размытой копией кадра.</p>
         <div class="card" style="margin:18px 0 0;background:#162524;border-color:#3d645a">
-          <button id="smoothPresetBtn" type="button" style="width:100%;padding:14px">Максимальная плавность + сочные цвета · 60 FPS</button>
-          <p class="hint">Без нейросетей: очистка исходника, компенсация движения, яркая картинка и качественный Lanczos-апскейл. 4K увеличивает размер файла и время рендера.</p>
+          <button id="smoothPresetBtn" type="button" style="width:100%;padding:14px">Чёткое изображение + плавность · 60 FPS</button>
+          <p class="hint">Сохранение текстуры лица, умеренное шумоподавление, резкость до увеличения и настоящая интерполяция движения. Для исходника 720p рекомендуем 1080p: 4K не возвращает потерянные детали.</p>
           <div class="grid2" style="margin-top:14px">
-            <div><label for="saturation">Насыщенность <strong id="satVal">1.29</strong></label><input type="range" id="saturation" min=".50" max="2.50" step=".01" value="1.29"></div>
-            <div><label for="contrast">Контрастность <strong id="contrastVal">1.19</strong></label><input type="range" id="contrast" min=".50" max="1.80" step=".01" value="1.19"></div>
-            <div><label for="removeGrain">Удаление зернистости <strong id="removeGrainVal">75%</strong></label><input id="removeGrain" type="range" min="0" max="100" step="1" value="75"></div>
-            <div><label for="removeBlur">Удаление мыла <strong id="removeBlurVal">65%</strong></label><input id="removeBlur" type="range" min="0" max="100" step="1" value="65"></div>
+            <div><label for="saturation">Насыщенность <strong id="satVal">1.16</strong></label><input type="range" id="saturation" min=".50" max="2.50" step=".01" value="1.16"></div>
+            <div><label for="contrast">Контрастность <strong id="contrastVal">1.08</strong></label><input type="range" id="contrast" min=".50" max="1.80" step=".01" value="1.08"></div>
+            <div><label for="removeGrain">Шумоподавление (бережное) <strong id="removeGrainVal">10%</strong></label><input id="removeGrain" type="range" min="0" max="100" step="1" value="10"></div>
+            <div><label for="removeBlur">Резкость и микроконтраст <strong id="removeBlurVal">70%</strong></label><input id="removeBlur" type="range" min="0" max="100" step="1" value="70"></div>
           </div>
-          <p class="hint" id="outputHint">Яркость и гамма настроены автоматически пресетом; 0% отключает соответствующий фильтр.</p>
+          <p class="hint" id="outputHint">Для мягкого исходника оставь шумоподавление на 0–10%. Резкость улучшает видимые края, но не восстанавливает утраченные пиксели. 0% отключает соответствующий фильтр.</p>
         </div>
       </section>
       <section class="card studio-actions" aria-label="Рендер и очередь">
@@ -636,12 +636,12 @@ function updateSize(){
 });
 function imageSettings(){
   return {
-    clean_hd:true, enhance:true, gamma:1.12, brightness:.04,
+    clean_hd:true, enhance:true, gamma:1.06, brightness:.02,
     saturation:Number($('saturation').value),
     contrast:Number($('contrast').value),
     remove_grain:Number($('removeGrain').value),
     remove_blur:Number($('removeBlur').value),
-    color_tone:'warm',
+    color_tone:'neutral',
     face_beauty:false,smart_colors:false,
     ai_detail_restore:false,ai_detail_preview:false,
     video2x_upscale:'off',video2x_rife:1
@@ -654,14 +654,14 @@ function refreshImageLabels(){
 }
 function applySmoothVividPreset(showMessage=true){
   $('fps').value='60';
-  $('saturation').value=1.29;
-  $('contrast').value=1.19;
-  $('removeGrain').value=75;
-  $('removeBlur').value=65;
+  $('saturation').value=1.16;
+  $('contrast').value=1.08;
+  $('removeGrain').value=10;
+  $('removeBlur').value=70;
   refreshImageLabels();
   updateSize();
   scheduleFilmPreview();
-  if(showMessage)status('renderStatus','Пресет включён: выбранное разрешение сохранено, плавные 60 FPS, яркий цвет и очистка без AI.');
+  if(showMessage)status('renderStatus','Пресет включён: сохранение текстуры, резкость исходных пикселей и плавные 60 FPS. Выбранное разрешение сохранено.');
 }
 $('smoothPresetBtn').onclick=()=>applySmoothVividPreset();
 for(const id of ['saturation','contrast','removeGrain','removeBlur']){

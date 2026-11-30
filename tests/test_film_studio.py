@@ -930,13 +930,20 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
         self.assertEqual(pre, [])
         self.assertFalse(any(f.startswith(("unsharp=", "noise=")) for f in post))
         pre, post = clean_hd_filters({**job, "remove_grain": 100})
-        self.assertTrue(any(f.startswith("hqdn3d=10.00") for f in pre))
+        self.assertEqual(pre, ["hqdn3d=3.00:2.50:3.50:3.00"])
         self.assertFalse(any(f.startswith("unsharp=") for f in post))
         pre, post = clean_hd_filters({**job, "remove_blur": 100})
-        self.assertEqual(pre, [])
-        self.assertEqual(sum(f.startswith("unsharp=") for f in post), 2)
+        self.assertEqual(pre, ["unsharp=3:3:0.950:3:3:0"])
+        self.assertEqual(sum(f.startswith("unsharp=") for f in post), 1)
         pre, post = clean_hd_filters({**job, "remove_grain": 100, "remove_blur": 100})
         self.assertFalse(any(f.startswith(("noise=", "nlmeans=")) for f in pre + post))
+
+    def test_clean_hd_detail_first_defaults(self):
+        from film_filters import clean_hd_filters
+        pre, post = clean_hd_filters({"remove_grain": 10, "remove_blur": 70})
+        self.assertEqual(pre[0], "hqdn3d=0.30:0.25:0.35:0.30")
+        self.assertTrue(pre[1].startswith("unsharp=3:3:0.665"))
+        self.assertTrue(post[-1].startswith("unsharp=5:5:0.280"))
 
     def test_clean_hd_filter_graph_when_installed(self):
         import shutil
