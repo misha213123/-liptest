@@ -1795,6 +1795,10 @@ except Exception as e:
           voice: String(payload.voice || ''),
           count, min_duration: minDuration, max_duration: maxDuration,
           cache_only: payload.cache_only !== false,
+          story_mode: ['legacy','series','complete','story','full'].includes(payload.story_mode)?payload.story_mode:'legacy',
+          story_ending: ['complete','natural','intrigue'].includes(payload.story_ending)?payload.story_ending:'complete',
+          story_topic:String(payload.story_topic||'').slice(0,160),
+          scene_cuts:payload.scene_cuts===true,
           language: ['ru','en','auto'].includes(payload.language) ? payload.language : 'ru',
         }), 'utf8');
         const log = fs.createWriteStream(logPath, { flags: 'a' });

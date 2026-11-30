@@ -197,8 +197,23 @@
       </section>
 
       <section class="card" id="highlightSection">
-        <h2>2. AI-поиск лучших моментов серии</h2>
-        <p>Программа анализирует диалоги <strong>всей выбранной серии</strong>, ищет сюжетные повороты, напряжённые сцены, юмор и эмоциональные фразы, затем предлагает готовые отрезки для Reels и Shorts.</p>
+        <h2>2. AI Story Director · режиссёр монтажа</h2>
+        <p class="hint">Связные сцены, реакция после кульминации, естественные границы речи и локальные смены кадров.</p>
+        <div class="grid2" style="margin-top:12px">
+          <div><label for="storyMode">Режим анализа</label><select id="storyMode">
+            <option value="series" selected>Сериал по частям · сюжетная нарезка</option>
+            <option value="complete">Законченные лучшие моменты</option>
+            <option value="story">Одна сюжетная линия</option>
+            <option value="full">Вся серия по частям · без API</option>
+            <option value="legacy">Старый поиск · старый кэш</option>
+          </select></div>
+          <div><label for="storyEnding">Окончание сцены</label><select id="storyEnding">
+            <option value="natural" selected>Естественный переход</option><option value="complete">Развязка и последствия</option><option value="intrigue">Интрига после ключевого события</option>
+          </select></div>
+        </div>
+        <div id="storyTopicWrap" hidden style="margin-top:10px"><label for="storyTopic">Персонаж или конфликт (необязательно)</label><input id="storyTopic" maxlength="160" placeholder="Например, расследование героя"></div>
+        <label class="toggle" style="margin-top:10px"><input id="storyCuts" type="checkbox" checked> Учитывать смены кадров локально (без API)</label>
+        <p id="storyModeHint" class="hint"></p>
         <div class="grid3" style="margin-top:16px">
           <div>
             <label for="highlightCount">Сколько моментов найти</label>
@@ -214,8 +229,11 @@
             <select id="highlightMin">
               <option value="8">8 с</option>
               <option value="15">15 с</option>
-              <option value="18" selected>18 с</option>
+              <option value="18">18 с</option>
               <option value="30">30 с</option>
+              <option value="45" selected>45 с</option>
+              <option value="60">60 с</option>
+              <option value="90">90 с</option>
             </select>
           </div>
           <div>
@@ -223,21 +241,23 @@
             <select id="highlightMax">
               <option value="30">30 с</option>
               <option value="45">45 с</option>
-              <option value="55" selected>55 с</option>
-              <option value="90">90 с</option>
+              <option value="55">55 с</option>
+              <option value="60">60 с</option>
+              <option value="90" selected>90 с</option>
+              <option value="120">120 с</option>
             </select>
           </div>
         </div>
         <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:16px">
-          <button id="findHighlightsBtn" type="button">Найти интересные моменты автоматически</button>
+          <button id="findHighlightsBtn" type="button">Создать сюжетный план</button>
           <button id="cancelHighlightsBtn" type="button" class="secondary" disabled>Остановить поиск</button>
         </div>
         <label class="toggle" style="margin-top:12px"><input id="allowPaidHighlights" type="checkbox"> Разрешить платный анализ, если нужных данных нет в кэше</label>
-        <p class="hint">По умолчанию поиск только по локальному кэшу — 0 API-вызовов. Для новой серии разреши платный анализ. Расшифровка, оценки блоков и найденные моменты сохраняются после перезапуска. Поиск основан на диалогах.</p>
+        <p class="hint">Новые сюжетные оценки могут потребовать API. Расшифровка и результаты сохраняются. Режим всей серии работает без API: использует доступные паузы из кэша и смены кадров.</p>
         <div id="highlightsStatus" class="status muted" role="status"></div>
         <progress id="highlightsProgress" max="100" value="0" hidden></progress>
         <pre id="highlightsLog" hidden></pre>
-        <div class="batch-toolbar"><button type="button" class="secondary" id="selectAllMoments">Выбрать все лучшие</button><button type="button" class="secondary" id="clearMoments">Снять выбор</button><span id="selectionCount" class="muted" aria-live="polite">Выбрано: 0</span></div>
+        <div class="batch-toolbar"><button type="button" class="secondary" id="selectAllMoments">Выбрать все лучшие</button><button type="button" class="secondary" id="clearMoments">Снять выбор</button><button type="button" class="secondary" id="copyStoryPlan" disabled>Скопировать план частей</button><span id="selectionCount" class="muted" aria-live="polite">Выбрано: 0</span></div>
         <div id="highlightsList" class="moments" aria-label="Найденные интересные моменты"></div>
         <video id="highlightPlayer" controls playsinline hidden preload="metadata"></video>
         <div id="highlightPlayerStatus" class="hint" aria-live="polite"></div>
@@ -455,7 +475,7 @@
       <section class="card studio-actions" aria-label="Рендер и очередь">
         <div class="action-row"><button id="renderBtn" type="button">Рендер одного</button>
         <button id="renderSelectedBtn" type="button" disabled>Рендер выбранных (0)</button>
-        <button id="renderAllBtn" type="button" disabled>Рендер всех лучших</button>
+        <button id="renderAllBtn" type="button" disabled>Рендер всех частей</button>
         <button id="cancelFilmBtn" type="button" class="secondary" disabled style="width:100%;margin-top:8px">Остановить рендер</button>
         </div>
         <div id="renderQueue" aria-live="polite"></div>
@@ -976,6 +996,23 @@ if(uploadedId){
 
 let highlightSearching=false, highlightPolling=null, selectedHighlight=null;
 let foundHighlights=[], checkedHighlights=new Set(), highlightsSource=null, queueRunning=false, queueCancelled=false;
+function updateStoryMode(){
+  const mode=$('storyMode').value,full=mode==='full',legacy=mode==='legacy';
+  $('storyTopicWrap').hidden=mode!=='story';
+  $('highlightCount').disabled=full;
+  $('storyEnding').disabled=full||legacy;
+  $('storyCuts').disabled=legacy;
+  $('allowPaidHighlights').disabled=full;
+  if(full)$('allowPaidHighlights').checked=false;
+  if(mode==='complete')$('storyEnding').value='complete';
+  $('storyModeHint').textContent=({series:'Связанные сцены по хронологии; второстепенные эпизоды могут быть пропущены.',complete:'Самостоятельные сцены с развязкой, не посреди кульминации.',story:'Выбор одной линии по диалогам; при желании укажи персонажа или конфликт.',full:'Вся серия без пропусков. Число частей рассчитывается автоматически; без расшифровки паузы речи неизвестны.',legacy:'Старый алгоритм и ранее сохранённые результаты.'})[mode];
+}
+$('storyMode').onchange=updateStoryMode;
+updateStoryMode();
+$('copyStoryPlan').onclick=async()=>{
+  const text=foundHighlights.map((x,i)=>String(x.part||i+1).padStart(3,'0')+'. '+x.title+' | '+formatHighlightTime(x.start)+' – '+formatHighlightTime(x.end)+'\n'+x.reason).join('\n\n');
+  try{await navigator.clipboard.writeText(text);status('highlightsStatus','План скопирован.')}catch{status('highlightsStatus','Не удалось скопировать план.')}
+};
 function sameHighlightSource(){return highlightsSource===JSON.stringify(highlightSourcePayload())}
 function updateBatchButtons(){
   const valid=sameHighlightSource()&&!highlightSearching;
@@ -983,6 +1020,7 @@ function updateBatchButtons(){
   $('renderSelectedBtn').textContent='Рендер выбранных ('+checkedHighlights.size+')';
   $('renderSelectedBtn').disabled=busy||queueRunning||!valid||!checkedHighlights.size;
   $('renderAllBtn').disabled=busy||queueRunning||!valid||!foundHighlights.length;
+  $('copyStoryPlan').disabled=!valid||!foundHighlights.length;
   $('selectAllMoments').disabled=queueRunning||!valid||!foundHighlights.length;
   $('clearMoments').disabled=queueRunning||!valid||!checkedHighlights.size;
 }
@@ -1079,19 +1117,19 @@ function displayFilmHighlights(data) {
     const head=document.createElement('header');
     const left=document.createElement('div');
     const title=document.createElement('h3');
-    title.textContent='#'+h.rank+' · '+h.title;
+    title.textContent=(h.part?'Часть '+String(h.part).padStart(3,'0'):'Момент '+h.rank)+' · '+h.title;
     const when=document.createElement('small');
     when.textContent=formatHighlightTime(h.start)+' – '+formatHighlightTime(h.end)+
       ' · '+Math.round(h.duration)+' сек · '+(h.category||'диалог');
     left.append(title,when);
     const badge=document.createElement('span');
     badge.className='hl-score';
-    badge.textContent=Math.round(h.score)+'/100';
+    badge.textContent=h.score==null?'По порядку':Math.round(h.score)+'/100';
     head.append(left,badge);
     const reason=document.createElement('p');
     reason.textContent=h.reason;
     const quote=document.createElement('small');
-    quote.textContent='Диалог: '+(h.quote||'—');
+    quote.textContent=(h.thread?'Линия: '+h.thread+' · ':'')+(h.boundary==='forced'?'Проверь границу вручную. ':'')+(h.quote?'Диалог: '+h.quote:'');
     const controls=document.createElement('div');
     const select=document.createElement('button');
     select.type='button';
@@ -1112,8 +1150,8 @@ function displayFilmHighlights(data) {
     list.appendChild(card);
   }
   updateBatchButtons();
-  status('highlightsStatus','Найдено '+data.highlights.length+
-    ' моментов по диалогам ('+Math.round(data.analyzed_seconds/60)+
+  status('highlightsStatus',(data.title||'Найдено')+': '+data.highlights.length+
+    ' частей ('+Math.round(data.analyzed_seconds/60)+
     ' мин анализа). '+(data.cached?'Из кэша, без повторных API-вызовов.':
     'Результат сохранён в кэше. Новых API-вызовов: '+(data.api_calls??'—')+'.'));
 }
@@ -1159,7 +1197,9 @@ $('findHighlightsBtn').onclick=async()=>{
     min_duration:Number($('highlightMin').value),
     max_duration:Number($('highlightMax').value),
     language:$('speechLanguage').value,
-    cache_only:!$('allowPaidHighlights').checked
+    story_mode:$('storyMode').value,story_ending:$('storyEnding').value,
+    story_topic:$('storyTopic').value.trim(),scene_cuts:$('storyCuts').checked&&!$('storyCuts').disabled,
+    cache_only:$('storyMode').value==='full'||!$('allowPaidHighlights').checked
   };
   $('allowPaidHighlights').checked=false;
   if(payload.max_duration<payload.min_duration){
@@ -1246,7 +1286,7 @@ async function renderOne(payload,entry,index,total){
     const result=state.result;
     if(result.id!==j.id)throw new Error('Получен результат другой задачи.');
     entry.progress.value=100;entry.status.textContent='Готово';
-    const link=document.createElement('a');link.href=result.download_url;link.download='';link.textContent='Скачать MP4';entry.node.append(link);
+    const link=document.createElement('a');link.href=result.download_url+(entry.part?'?part='+encodeURIComponent(entry.part):'');link.download=entry.part?'part_'+String(entry.part).padStart(3,'0')+'.mp4':'';link.textContent='Скачать MP4';entry.node.append(link);
     $('resultVideo').src=result.video_url+'?v='+Date.now();$('resultVideo').hidden=false;
     $('captionSample').hidden=true;$('previewImage').hidden=true;$('emptyPreview').hidden=true;
     $('preview').style.aspectRatio=result.width+' / '+result.height;
@@ -1271,7 +1311,7 @@ async function runRenderQueue(items){
     const title=document.createElement('strong');title.textContent=(i+1)+'. '+(h.title||formatHighlightTime(h.start)+' – '+formatHighlightTime(h.end));
     const state=document.createElement('span');state.textContent='В очереди';
     const progress=document.createElement('progress');progress.max=100;progress.value=0;
-    node.append(title,state,progress);$('renderQueue').append(node);return {node,status:state,progress};
+    node.append(title,state,progress);$('renderQueue').append(node);return {node,status:state,progress,part:h.part||null};
   });
   let completed=0,failed=0;
   try{

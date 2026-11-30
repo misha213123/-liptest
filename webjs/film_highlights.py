@@ -49,9 +49,18 @@ def validate_settings(job: dict) -> dict:
     language = str(job.get("language") or "ru").lower()
     if language not in ("ru", "en", "auto"):
         raise ValueError("Язык анализа: русский, английский или авто.")
+    mode = str(job.get("story_mode") or "legacy")
+    ending = str(job.get("story_ending") or "complete")
+    if mode not in ("legacy", "series", "complete", "story", "full"):
+        raise ValueError("Неизвестный режим анализа.")
+    if ending not in ("complete", "natural", "intrigue"):
+        raise ValueError("Неизвестный тип окончания.")
     return {
         "count": requested, "min_duration": minimum,
         "max_duration": maximum, "language": language,
+        "mode": mode, "ending": ending,
+        "scene_cuts": job.get("scene_cuts") is True,
+        "topic": str(job.get("story_topic") or "").strip()[:160],
     }
 
 
@@ -276,6 +285,11 @@ def _model_response(client, rows: list[dict], settings: dict) -> list:
         "max_candidates": 12,
         "transcript": rows,
     }
+    mode = settings.get("mode", "legacy")
+    if mode != "legacy":
+        prompt.update({"mode":mode, "ending":settings["ending"],
+                       "topic":settings.get("topic",""),
+                       "scene_cuts":settings.get("block_cuts",[])})
     instruction = (
         "Ты профессиональный режиссёр монтажа коротких клипов из сериалов. "
         "Найди лучшие фрагменты для Reels/TikTok/Shorts: сюжетные повороты, "
@@ -293,6 +307,25 @@ def _model_response(client, rows: list[dict], settings: dict) -> list:
         "Количество кандидатов — не более max_candidates. "
         "Временные границы и длина должны соответствовать параметрам."
     )
+    if mode != "legacy":
+        instruction += (
+            " Новый режим: режиссёр связного сюжета. Не обрывай предложение, ответ, "
+            "действие или реакцию на важное событие. Выбери начало с контекстом, "
+            "завязку, конфликт, ключевое событие и реакцию/последствия. "
+            "Возвращай payoff — таймкод завершения ключевого события ДО end, "
+            "thread — короткое одинаковое название сюжетной линии для связанных сцен. "
+            "Не выдумывай визуальные события: доступны диалоги и примерные смены кадра. "
+            "Смена кадра — только подсказка, а не доказательство завершения сцены. "
+            "series: связанные сюжетные сцены в исходном порядке, пропускать только "
+            "второстепенные события; не пересказывать финал раньше завязки. "
+            "story: одна сюжетная линия, topic если указан; сохраняй одинаковый thread. "
+            "complete: самостоятельные сцены с развязкой и реакцией. "
+            "ending complete: развязка; natural: естественный переход после ключевой реплики; "
+            "intrigue: интрига только ПОСЛЕ ключевого события и реакции, не посреди действия. "
+            "Оставляй несколько секунд между payoff и end, учитывай максимум длительности. "
+            "Если сцена не помещается, не обрывай кульминацию — выбери другую. "
+            "Обязательные поля: start,end,payoff,thread,title,reason,score,category."
+        )
     try:
         def request_rank():
             active_client = client() if callable(client) else client
@@ -332,11 +365,17 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
         f"best_{settings['count']}_{settings['min_duration']}_"
         f"{settings['max_duration']}_v1.json"
     )
-    # Keep all existing v1 cache entries usable, even after a model change.
-    # A count change can reuse a larger previous result at the same durations.
-    matches = [result_path, *sorted(cachedir.glob(
-        f"best_*_{settings['min_duration']}_{settings['max_duration']}_v1.json"
-    ))]
+    mode = settings["mode"]
+    if mode == "legacy":
+        # Old results remain accessible only in the explicitly legacy mode.
+        matches = [result_path, *sorted(cachedir.glob(
+            f"best_*_{settings['min_duration']}_{settings['max_duration']}_v1.json"
+        ))]
+    else:
+        signature = hashlib.sha256(json.dumps({"settings":settings,"model":os.environ.get("FILM_HIGHLIGHTS_MODEL",RANKING_MODEL),"version":3},
+                                              sort_keys=True,ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
+        result_path = cachedir / f"story_{signature}.json"
+        matches = [] if mode == "full" else [result_path]
     for path in dict.fromkeys(matches):
         data = read_json_cache(path, dict)
         if not data or not data.get("ok") or not isinstance(data.get("highlights"), list):
@@ -374,6 +413,30 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
         return client
 
     report("Проверяю локальный кэш исходной серии", 5)
+    from film_story import Boundaries, scene_times, full_episode, adjust_candidate, select_story
+    scenes = []
+    if settings["scene_cuts"]:
+        scene_path = cachedir / "scene_cuts_v1.json"
+        scenes = read_json_cache(scene_path, list)
+        if scenes is None:
+            report("Локально определяю смены кадров (без API)", 6)
+            try:
+                scenes = scene_times(source, FFMPEG, run)
+                write_json_cache(scene_path, scenes)
+            except Exception:
+                scenes = []
+                report("Смены кадров недоступны; использую доступные паузы", 7)
+    if mode == "full":
+        words = read_json_cache(cachedir / "transcript.json", list) or []
+        boundaries = Boundaries(words, duration, scenes)
+        selected = full_episode(duration,settings["min_duration"],settings["max_duration"],boundaries)
+        report(f"Подготовлено {len(selected)} последовательных частей, 0 API-вызовов",100)
+        return {"ok":True,"cached":False,"api_calls":0,"model":"local",
+                "source_seconds":duration,"analyzed_seconds":duration,
+                "words":len(words),"analysis_basis":"local_boundaries",
+                "story_mode":mode,"scene_cuts":len(scenes),
+                "input_id":str(job.get("input_id") or ""),"title":"Вся серия по частям",
+                "highlights":selected}
     words = transcribe_episode(
         source, duration, settings["language"], cachedir, get_client, report=report
     )
@@ -382,7 +445,8 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
             "В серии мало распознанных диалогов. Автоматический выбор "
             "по речи не подходит для немых/музыкальных сцен."
         )
-    rows = timestamped_lines(words, duration)
+    boundaries = Boundaries(words, duration, scenes) if mode != "legacy" else None
+    rows = timestamped_lines(words, duration, seconds=6 if mode != "legacy" else 12)
     blocks: dict[int, list] = {}
     for row in rows:
         # 20-minute blocks cover the entire episode in chronological order.
@@ -392,26 +456,45 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
     for i, block in enumerate(sorted(blocks)):
         # The candidate pool is independent of requested count. Save each paid
         # block immediately so restarting never repeats completed requests.
-        signature = hashlib.sha256(json.dumps({
-            "model": model, "min": settings["min_duration"],
-            "max": settings["max_duration"], "block": blocks[block],
-            "version": 2,
-        }, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:32]
+        block_rows = blocks[block]
+        request_settings = dict(settings)
+        key_data = {"model": model, "min": settings["min_duration"],
+                    "max": settings["max_duration"], "block": block_rows, "version": 2}
+        if mode != "legacy":
+            # Context overlaps block edges so the model can see the response
+            # and consequences across a twenty-minute boundary.
+            left, right = max(0,block*1200-120),(block+1)*1200+120
+            block_rows = [row for row in rows if left <= row["start"] < right]
+            request_settings["block_cuts"] = [round(x,2) for x in scenes if left <= x <= right][:500]
+            key_data.update({"block":block_rows,"story_settings":request_settings,"version":3})
+        signature = hashlib.sha256(json.dumps(key_data,ensure_ascii=False,sort_keys=True).encode("utf-8")).hexdigest()[:32]
         block_path = cachedir / f"rank_{signature}.json"
         saved = read_json_cache(block_path, list)
         value = 59 + int(26 * i / len(blocks))
         if saved is None:
             report(f"OpenAI оценивает новые сцены: часть {i+1}/{len(blocks)}", value)
-            saved = _model_response(get_client, blocks[block], settings)
+            saved = _model_response(get_client, block_rows, request_settings)
             write_json_cache(block_path, saved)
         else:
             report(f"♻ Оценки сцен из кэша: часть {i+1}/{len(blocks)}", value)
         candidates.extend(saved)
     report("Сравниваю сцены и исключаю повторяющиеся моменты", 90)
-    selected = choose_highlights(
-        candidates, words, duration, settings["count"],
-        settings["min_duration"], settings["max_duration"],
-    )
+    if mode == "legacy":
+        selected = choose_highlights(candidates, words, duration, settings["count"],
+                                     settings["min_duration"], settings["max_duration"])
+    else:
+        adjusted = []
+        for raw in candidates:
+            candidate = adjust_candidate(raw,boundaries,settings["min_duration"],
+                                         settings["max_duration"],settings["ending"])
+            if candidate is None:
+                continue
+            verified = _score_candidate(candidate,duration,settings["min_duration"],settings["max_duration"],words)
+            if verified:
+                verified["thread"] = re.sub(r"[\r\n\t]+"," ",str(candidate.get("thread") or ""))[:100]
+                verified["boundary"] = candidate["boundary"]
+                adjusted.append(verified)
+        selected = select_story(adjusted,settings["count"],mode)
     if not selected:
         raise RuntimeError(
             "OpenAI не нашёл достаточно подтверждённых диалогами сцен. "
@@ -425,8 +508,9 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
         "analyzed_seconds": round(duration, 1),
         "words": len(words),
         "analysis_basis": "spoken_dialogue",
+        "story_mode":mode,"scene_cuts":len(scenes),
         "input_id": str(job.get("input_id") or ""),
-        "title": "Лучшие моменты серии",
+        "title": {"series":"Сериал по частям","story":"Сюжетная линия","complete":"Завершённые сцены"}.get(mode,"Лучшие моменты серии"),
         "highlights": selected,
     }
     write_json_cache(result_path, result)
