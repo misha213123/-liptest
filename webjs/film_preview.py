@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from film_render import (
     INPUT_DIR, FFMPEG, ROOT, _track_centres, probe, run, sec,
+    blur_canvas_dimensions, blur_canvas_filter,
 )
 from core.streamer_export import ASPECT_PRESETS
 from film_filters import color_filters, clean_hd_filters
@@ -109,6 +110,19 @@ def render_preview(job: dict, output: Path) -> dict:
             strength=float(job.get("ai_detail_strength", 100)),
             speed=str(job.get("ai_detail_speed") or "balanced"),
         )
+    if job.get("blur_background") is True:
+        canvas_w, canvas_h = blur_canvas_dimensions(str(job.get("canvas_ratio") or "9:16"), 1080)
+        for filename in (before, output):
+            info = probe(filename)
+            if (info["width"], info["height"]) != (canvas_w, canvas_h):
+                tmp = filename.with_name(filename.stem + "_canvas.jpg")
+                graph = blur_canvas_filter(info["width"], info["height"], canvas_w, canvas_h,
+                                           job.get("blur_strength", 35))
+                run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+                     "-i", str(filename), "-vf", graph, "-frames:v", "1",
+                     "-q:v", "2", str(tmp)], timeout=75)
+                tmp.replace(filename)
+        w, h = canvas_w, canvas_h
     return {"ok": True, "width": w, "height": h,
             "beauty": beauty, "ai_preview": neural_preview,
             "ai_detail_strength": detail_strength,
