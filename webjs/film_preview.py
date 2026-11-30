@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from film_render import (
     INPUT_DIR, FFMPEG, ROOT, _track_centres, probe, run, sec,
-    blur_canvas_dimensions, blur_canvas_filter,
+    blur_canvas_dimensions, blur_canvas_filter, detect_letterbox,
 )
 from core.streamer_export import ASPECT_PRESETS
 from film_filters import color_filters, clean_hd_filters
@@ -33,10 +33,6 @@ def render_preview(job: dict, output: Path) -> dict:
         raise ValueError("Неизвестный формат.")
     bx, by = ASPECT_PRESETS[ratio]
     iw, ih = dims["width"], dims["height"]
-    crop_w = min(iw, int(ih * bx / by))
-    crop_h = min(ih, int(iw * by / bx))
-    crop_w = max(2, crop_w - crop_w % 2)
-    crop_h = max(2, crop_h - crop_h % 2)
     start = sec(job.get("start", 0))
     end = sec(job.get("end", start + 5))
     if start < 0 or end <= start:
@@ -55,7 +51,13 @@ def render_preview(job: dict, output: Path) -> dict:
     if dims["duration"]:
         frame_time = min(frame_time, max(0, dims["duration"] - 0.12))
     frame_time = max(0, frame_time)
-    center_x, center_y = iw / 2, ih / 2
+    top, bottom = detect_letterbox(source, start, min(end, dims["duration"] or end), iw, ih) if job.get("blur_background") is True else (0, 0)
+    active_h = ih-top-bottom
+    crop_w = min(iw, int(active_h * bx / by))
+    crop_h = min(active_h, int(iw * by / bx))
+    crop_w = max(2, crop_w-crop_w%2)
+    crop_h = max(2, crop_h-crop_h%2)
+    center_x, center_y = iw / 2, top + active_h / 2
     detected = False
     if bool(job.get("face_tracking", True)):
         track_start = max(0, frame_time - 0.65)
@@ -72,7 +74,7 @@ def render_preview(job: dict, output: Path) -> dict:
         # This does not claim a face if Haar returned only fallback positions.
         # The full render logs the actual number of faces detected.
     x = min(iw - crop_w, max(0, round(center_x - crop_w / 2)))
-    y = min(ih - crop_h, max(0, round(center_y - crop_h / 2)))
+    y = min(ih-bottom-crop_h, max(top, round(center_y - crop_h / 2)))
     # Keep the preview at native crop detail (up to 1080 px wide); the browser
     # scales it for display, but never receives the old 360 px thumbnail.
     w = min(1080, max(2, crop_w - crop_w % 2))

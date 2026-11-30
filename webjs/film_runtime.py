@@ -128,10 +128,24 @@ def optional_profile_detector(cv2, cache_dir: Path):
         return None
 
 
+_DLL_DIRS = []
+
+
 def _cuda_dll_present() -> bool:
     """On Windows avoid a broken CUDA attempt if the required cuBLAS is absent."""
     if os.name != "nt":
         return True
+    # Search installed Python CUDA wheels, PyTorch and system CUDA paths.
+    import site
+    for root in site.getsitepackages():
+        for relative in ("torch/lib", "nvidia/cublas/bin", "nvidia/cudnn/bin"):
+            folder = Path(root) / relative
+            if folder.is_dir():
+                try:
+                    _DLL_DIRS.append(os.add_dll_directory(str(folder)))
+                    os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+                except OSError:
+                    pass
     try:
         ctypes.WinDLL("cublas64_12.dll")
         return True
@@ -164,6 +178,11 @@ def transcribe_segments(
     def transcribe(target_device: str):
         args = {"device": target_device,
                 "compute_type": "float16" if target_device == "cuda" else "int8"}
+        if target_device == "cpu":
+            # 6 physical cores / 12 threads on Ryzen 5600H; avoid oversubscription.
+            args["cpu_threads"] = min(8, os.cpu_count() or 4)
+            args["num_workers"] = 1
+        print(f"[speech] Loading {model_name} on {target_device}; first run can download model weights.", flush=True)
         model = model_factory(model_name, **args)
         transcription = {
             "word_timestamps": True,

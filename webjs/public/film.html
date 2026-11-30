@@ -370,8 +370,9 @@
             <option value="source">Как у источника</option><option value="30">30 FPS</option><option value="60">60 FPS</option>
           </select></div>
         </div>
+        <div style="margin-top:14px"><label for="renderSpeed">Скорость рендера</label><select id="renderSpeed"><option value="turbo" selected>Турбо · NVENC + ускоренная интерполяция</option><option value="quality">Максимальное качество · точная интерполяция</option></select><p class="hint">Турбо использует GPU при наличии NVENC и более быстрый расчёт движения. Разрешение и выбранный FPS сохраняются.</p></div>
         <div class="fieldset" style="margin-top:16px">
-          <label class="toggle"><input id="blurBackground" type="checkbox"> Размытый фон</label>
+          <label class="toggle"><input id="blurBackground" type="checkbox"> Размытый фон · удалять чёрные полосы исходника</label>
           <div><label for="canvasRatio">Формат итогового холста</label><select id="canvasRatio" disabled><option value="9:16">9:16 · Reels / Shorts</option><option value="5:4">5:4</option><option value="4:5">4:5</option><option value="1:1">1:1</option><option value="16:9">16:9</option></select></div>
           <div><label for="blurStrength">Размытие: <span id="blurStrengthValue">35</span></label><input id="blurStrength" type="range" min="1" max="80" value="35" disabled></div>
         </div>
@@ -814,6 +815,7 @@ async function loadFilmPreview(){
     previewGraded=source;
     previewOriginal=result.before_image_data||source;
     display.src=showProcessed?previewGraded:previewOriginal;
+    if(result.width&&result.height)$('preview').style.aspectRatio=result.width+' / '+result.height;
     display.hidden=false;
     $('resultVideo').pause();
     $('resultVideo').hidden=true;
@@ -1110,6 +1112,7 @@ function buildRenderPayload(start,end){
     season:uploadedId?'':$('season').value,episode:uploadedId?'':$('episode').value,
     voice:uploadedId?'':$('voice').value,start,end,
     ...blurSettings(),
+    render_speed:$('renderSpeed').value,
     ratio:$('ratio').value,size:Number($('size').value),fps:$('fps').value,
     face_tracking:$('face').checked,face_focus:$('faceFocus').value,
     captions:$('captions').checked,

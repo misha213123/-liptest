@@ -123,6 +123,48 @@ def encode_with_progress(command: list[str], duration: float, timeout: int = 108
             process.wait()
 
 
+_NVENC_READY = None
+
+
+def nvenc_ready():
+    global _NVENC_READY
+    if _NVENC_READY is None:
+        try:
+            run([FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                 "-i", "color=c=black:s=320x240:r=25", "-frames:v", "2",
+                 "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr",
+                 "-cq", "16", "-b:v", "0", "-f", "null", "-"], timeout=25)
+            _NVENC_READY = True
+        except Exception as exc:
+            _NVENC_READY = False
+            print("[gpu] NVENC unavailable; CPU fallback: " + str(exc)[:200], flush=True)
+    return _NVENC_READY
+
+
+def encode_accelerated(command, duration, *, turbo=True, **kwargs):
+    if not turbo or "libx264" not in command:
+        return encode_with_progress(command, duration, **kwargs)
+    cpu = list(command)
+    if "-preset" in cpu:
+        cpu[cpu.index("-preset")+1] = "fast"
+    if not nvenc_ready():
+        return encode_with_progress(cpu, duration, **kwargs)
+    gpu = list(command)
+    crf = gpu[gpu.index("-crf")+1] if "-crf" in gpu else "16"
+    for flag in ("-c:v", "-preset", "-crf", "-threads:v", "-x264-params"):
+        if flag in gpu:
+            i = gpu.index(flag)
+            del gpu[i:i+2]
+    gpu[-1:-1] = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr",
+                   "-cq", crf, "-b:v", "0"]
+    try:
+        print("[gpu] NVIDIA NVENC H.264 active; CPU handles filters.", flush=True)
+        return encode_with_progress(gpu, duration, **kwargs)
+    except RuntimeError as exc:
+        print("[gpu] NVENC export failed; retry CPU H.264: " + str(exc)[-350:], flush=True)
+        return encode_with_progress(cpu, duration, **kwargs)
+
+
 def probe(path: Path) -> dict:
     p = run(
         [FFPROBE, "-v", "error", "-show_entries",
@@ -378,6 +420,57 @@ def _curve(points, axis: int, size: int, crop_size: int) -> str:
     return tree(0, len(segments))
 
 
+def detect_letterbox(source, start, end, width, height):
+    """Remove only stable, near-black horizontal borders detected across the clip."""
+    try:
+        import cv2
+        import numpy as np
+        cap = cv2.VideoCapture(str(source))
+        candidates = []
+        try:
+            if not cap.isOpened():
+                return 0, 0
+            for fraction in (.12, .30, .50, .70, .88):
+                cap.set(cv2.CAP_PROP_POS_MSEC, (start + (end-start)*fraction)*1000)
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    continue
+                gray = cv2.cvtColor(cv2.resize(frame, (min(width, 320), height),
+                                                interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+                if np.percentile(gray[height//3:height*2//3], 85) < 48:
+                    continue
+                rows = (gray <= 24).mean(axis=1) >= .985
+                top = bottom = 0
+                for dark in rows:
+                    if not dark:
+                        break
+                    top += 1
+                for dark in rows[::-1]:
+                    if not dark:
+                        break
+                    bottom += 1
+                if max(top, bottom) <= height*.25 and abs(top-bottom) <= max(8,height*.035):
+                    candidates.append((top,bottom))
+        finally:
+            cap.release()
+        if len(candidates) < 3:
+            return 0, 0
+        med = np.median(candidates, axis=0)
+        stable = [(a,b) for a,b in candidates if abs(a-med[0]) <= max(4,height*.015)
+                  and abs(b-med[1]) <= max(4,height*.015)]
+        if len(stable) < 3:
+            return 0, 0
+        top, bottom = min(a for a,b in stable), min(b for a,b in stable)
+        if min(top,bottom) < 4:
+            return 0, 0
+        top, bottom = top-top%2, bottom-bottom%2
+        print(f"[crop] Source letterbox detected: top={top}px bottom={bottom}px", flush=True)
+        return top, bottom
+    except Exception as exc:
+        print("[crop] Letterbox detection unavailable: " + str(exc)[:180], flush=True)
+        return 0, 0
+
+
 def blur_canvas_dimensions(ratio, size):
     if ratio not in ASPECT_PRESETS:
         raise ValueError("Неизвестный формат холста.")
@@ -392,9 +485,10 @@ def blur_canvas_filter(iw, ih, w, h, strength=35):
     fw = max(2, min(w, int(iw * fit / 2) * 2))
     fh = max(2, min(h, int(ih * fit / 2) * 2))
     sigma = max(1, min(80, int(strength)))
+    zw, zh = int(w * 1.10 / 2) * 2, int(h * 1.10 / 2) * 2
     return (
         f"split=2[background][foreground];"
-        f"[background]scale={w}:{h}:force_original_aspect_ratio=increase:"
+        f"[background]scale={zw}:{zh}:force_original_aspect_ratio=increase:"
         f"force_divisible_by=2,crop={w}:{h},gblur=sigma={sigma},setsar=1[bg];"
         f"[foreground]scale={fw}:{fh}:flags=lanczos,setsar=1[fg];"
         f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p"
@@ -465,7 +559,7 @@ def _ass_filter(path: Path) -> str:
     return f"ass=filename='{name}'"
 
 
-def optical_motion_filter(source_fps: float, requested_fps: float, enabled: bool) -> str:
+def optical_motion_filter(source_fps: float, requested_fps: float, enabled: bool, turbo: bool = False) -> str:
     """Real motion-compensated in-between frames, not duplicated fps=60 labels.
 
     Source material below the requested frame rate is interpolated only when
@@ -475,6 +569,9 @@ def optical_motion_filter(source_fps: float, requested_fps: float, enabled: bool
         return ""
     if requested_fps not in (30, 60):
         raise ValueError("Optical interpolation only supports 30 or 60 FPS.")
+    if turbo:
+        return (f"minterpolate=fps={int(requested_fps)}:mi_mode=mci:"
+                "mc_mode=obmc:me_mode=bilat:me=epzs:vsbmc=0:scd=fdiff:scd_threshold=10")
     return (
         f"minterpolate=fps={int(requested_fps)}:mi_mode=mci:"
         "mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff:scd_threshold=10"
@@ -552,6 +649,7 @@ def render(job: dict) -> dict:
     size = int(job.get("size") or 1080)
     if size not in (1080, 1440, 2160):
         raise ValueError("Допустимые размеры: 1080, 1440, 2160.")
+    turbo = str(job.get("render_speed") or "turbo") != "quality"
     fps_choice = str(job.get("fps") or "source")
     if fps_choice not in ("source", "30", "60"):
         raise ValueError("Неверная частота кадров.")
@@ -560,8 +658,10 @@ def render(job: dict) -> dict:
     target_w += target_w % 2
     target_h += target_h % 2
     iw, ih = metadata["width"], metadata["height"]
-    cw = min(iw, int(ih * target_w / target_h))
-    ch = min(ih, int(iw * target_h / target_w))
+    top, bottom = detect_letterbox(source, start, end, iw, ih) if job.get("blur_background") is True else (0, 0)
+    active_h = ih - top - bottom
+    cw = min(iw, int(active_h * target_w / target_h))
+    ch = min(active_h, int(iw * target_h / target_w))
     cw = max(2, cw - cw % 2)
     ch = max(2, ch - ch % 2)
     # Avoid feeding a 270x480 image to an AI model when the cropped source
@@ -599,7 +699,10 @@ def render(job: dict) -> dict:
     if face_tracking:
         print(f"[faces] Найдено {len(centres)} точек отслеживания", flush=True)
     x_expr = _curve(centres, 0, iw, cw)
-    y_expr = _curve(centres, 1, ih, ch)
+    active_centres = [(t, x, y-top) for t, x, y in centres]
+    y_expr = _curve(active_centres, 1, active_h, ch)
+    if top:
+        y_expr = f"({top}+({y_expr}))"
 
     # Interpolate motion at the *native crop resolution* before 1080p scaling.
     # A 900x720 source is ~2.25x fewer pixels than 1350x1080 output, saving
@@ -620,7 +723,7 @@ def render(job: dict) -> dict:
     clean_pre, clean_post = clean_hd_filters(job) if clean_hd else ([], [])
     vf.extend(clean_pre)
     if optical and not detail_requested:
-        vf.append(optical_motion_filter(metadata["fps"], fps, True))
+        vf.append(optical_motion_filter(metadata["fps"], fps, True, turbo))
         print(
             f"[motion] Real motion-compensated interpolation "
             f"{metadata['fps']:.2f} -> {fps} FPS, at native "
@@ -677,7 +780,7 @@ def render(job: dict) -> dict:
         input_args = ["-ss", str(start), "-i", str(source), "-t", str(duration)]
     cmd = [
         FFMPEG, "-hide_banner", "-y", "-nostdin",
-        *(["-filter_threads", "2"] if clean_hd else []), *input_args,
+        *(["-filter_threads", "4" if turbo else "2"] if clean_hd else []), *input_args,
         "-vf", ",".join(vf),
         "-c:v", "libx264", "-preset", "medium" if clean_hd else "slow",
         *(["-threads:v", "6", "-x264-params", "rc-lookahead=20"] if clean_hd else []),
@@ -691,13 +794,13 @@ def render(job: dict) -> dict:
             # Isolate the previously working motion filter from cleanup,
             # scaling, color, subtitle rendering and x264. Lossless native
             # intermediate avoids double compression and preserves true 60 FPS.
-            motion_filter = optical_motion_filter(metadata["fps"], fps, True)
+            motion_filter = optical_motion_filter(metadata["fps"], fps, True, turbo)
             first_filters = vf[:2] + ["format=yuv420p", motion_filter]
             first_cmd = [
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "1",
                 "-ss", str(start), "-i", str(source), "-t", str(duration),
                 "-map", "0:v:0", "-an", "-vf", ",".join(first_filters),
-                "-c:v", "ffv1", "-threads:v", "4", str(motion_temp),
+                "-c:v", "ffv1", "-threads:v", "6" if turbo else "4", str(motion_temp),
             ]
             progress("Этап 1/2: плавность 60 FPS на исходном разрешении", 62)
             try:
@@ -715,7 +818,7 @@ def render(job: dict) -> dict:
             progress("Этап 2/2: очистка, апскейл, цвет и субтитры", 79)
             final_filters = [f for f in vf[2:] if f != motion_filter]
             cmd = [
-                FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "1",
+                FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "4" if turbo else "1",
                 "-i", str(motion_temp), "-ss", str(start), "-i", str(source),
                 "-t", str(duration), "-map", "0:v:0", "-map", "1:a:0?",
                 "-vf", ",".join(final_filters),
@@ -724,10 +827,10 @@ def render(job: dict) -> dict:
                 "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart",
                 str(prepared),
             ]
-            encode_with_progress(cmd, duration, progress_start=79, progress_span=19)
+            encode_accelerated(cmd, duration, turbo=turbo, progress_start=79, progress_span=19)
         else:
-            encode_with_progress(
-                cmd, duration, timeout=10800, progress_start=62,
+            encode_accelerated(
+                cmd, duration, turbo=turbo, timeout=10800, progress_start=62,
                 progress_span=9 if (ai_enabled or detail_requested) else 36,
             )
     finally:
@@ -783,8 +886,8 @@ def render(job: dict) -> dict:
                 "-c:v", "libx264", "-preset", "slow", "-crf", "16",
                 "-c:a", "copy", "-movflags", "+faststart", str(dest),
             ]
-            encode_with_progress(
-                normalize_cmd, duration, timeout=10800,
+            encode_accelerated(
+                normalize_cmd, duration, turbo=turbo, timeout=10800,
                 progress_start=90, progress_span=8,
             )
         else:
@@ -854,8 +957,8 @@ def render(job: dict) -> dict:
             "-c:a", "copy", "-movflags", "+faststart", str(dest),
         ]
         # Do not delete the prepared fallback until final MP4 is written.
-        encode_with_progress(
-            finish_command, duration, timeout=10800,
+        encode_accelerated(
+            finish_command, duration, turbo=turbo, timeout=10800,
             progress_start=90, progress_span=8,
         )
         for intermediate in (prepared, out / "ai_detail_restored.mp4"):
@@ -871,11 +974,11 @@ def render(job: dict) -> dict:
             canvas_output = out / "film_canvas.mp4"
             graph = blur_canvas_filter(finished["width"], finished["height"], canvas_w, canvas_h,
                                        job.get("blur_strength", 35))
-            encode_with_progress([
-                FFMPEG, "-hide_banner", "-y", "-nostdin", "-i", str(dest),
+            encode_accelerated([
+                FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_complex_threads", "4" if turbo else "1", "-i", str(dest),
                 "-vf", graph, "-c:v", "libx264", "-preset", "medium", "-crf", "15",
                 "-c:a", "copy", "-movflags", "+faststart", str(canvas_output),
-            ], duration, progress_start=98, progress_span=1)
+            ], duration, turbo=turbo, progress_start=98, progress_span=1)
             canvas_output.replace(dest)
             finished = probe(dest)
     progress("Клип готов", 100)
