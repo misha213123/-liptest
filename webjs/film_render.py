@@ -488,16 +488,17 @@ def detect_letterbox(source, start, end, width, height):
         try:
             if not cap.isOpened():
                 return 0, 0
-            for fraction in (.12, .30, .50, .70, .88):
+            for fraction in (.05, .16, .27, .38, .50, .62, .73, .84, .95):
                 cap.set(cv2.CAP_PROP_POS_MSEC, (start + (end-start)*fraction)*1000)
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     continue
                 gray = cv2.cvtColor(cv2.resize(frame, (min(width, 320), height),
                                                 interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
-                if np.percentile(gray[height//3:height*2//3], 85) < 48:
+                center = gray[height//3:height*2//3]
+                if np.percentile(center, 85) < 30 and center.std() < 12:
                     continue
-                rows = (gray <= 24).mean(axis=1) >= .985
+                rows = ((gray <= 30).mean(axis=1) >= .96) & (gray.std(axis=1) <= 8)
                 top = bottom = 0
                 for dark in rows:
                     if not dark:
@@ -516,7 +517,7 @@ def detect_letterbox(source, start, end, width, height):
         med = np.median(candidates, axis=0)
         stable = [(a,b) for a,b in candidates if abs(a-med[0]) <= max(4,height*.015)
                   and abs(b-med[1]) <= max(4,height*.015)]
-        if len(stable) < 3:
+        if len(stable) < max(3, (len(candidates)+1)//2):
             return 0, 0
         top, bottom = min(a for a,b in stable), min(b for a,b in stable)
         if min(top,bottom) < 4:
@@ -537,11 +538,43 @@ def blur_canvas_dimensions(ratio, size):
     return w + w % 2, h + h % 2
 
 
+def source_borders(job, source, start, end, iw, ih):
+    if job.get("blur_background") is not True:
+        return 0, 0
+    manual = str(job.get("letterbox_trim") or "auto")
+    if manual != "auto":
+        percent = int(manual)
+        if not 0 <= percent <= 24:
+            raise ValueError("Обрезка полос: от 0 до 24% с каждой стороны.")
+        trim = int(ih * percent / 200) * 2
+        return trim, trim
+    return detect_letterbox(source, start, end, iw, ih)
+
+
+def fit_frame(iw, ih, w, h):
+    scale = min(w / iw, h / ih)
+    return (max(2, min(w, int(iw * scale / 2) * 2)),
+            max(2, min(h, int(ih * scale / 2) * 2)))
+
+
+def foreground_geometry(iw, ih, top, bottom, target_w, target_h, same_canvas=False):
+    """Same-format blur fits the clean source instead of stretching/cropping
+    to the canvas. Different-format blur retains the chosen foreground crop."""
+    active_h = ih - top - bottom
+    if same_canvas:
+        cw, ch = iw, active_h
+    else:
+        cw = min(iw, int(active_h * target_w / target_h))
+        ch = min(active_h, int(iw * target_h / target_w))
+    cw, ch = max(2, cw-cw%2), max(2, ch-ch%2)
+    if same_canvas:
+        target_w, target_h = fit_frame(cw, ch, target_w, target_h)
+    return cw, ch, target_w, target_h
+
+
 def blur_canvas_filter(iw, ih, w, h, strength=35):
     """Fit the sharp frame inside a canvas; fill only margins with blurred video."""
-    fit = min(w / iw, h / ih)
-    fw = max(2, min(w, int(iw * fit / 2) * 2))
-    fh = max(2, min(h, int(ih * fit / 2) * 2))
+    fw, fh = fit_frame(iw, ih, w, h)
     sigma = max(1, min(80, int(strength)))
     zw, zh = int(w * 1.10 / 2) * 2, int(h * 1.10 / 2) * 2
     return (
@@ -716,12 +749,15 @@ def render(job: dict) -> dict:
     target_w += target_w % 2
     target_h += target_h % 2
     iw, ih = metadata["width"], metadata["height"]
-    top, bottom = detect_letterbox(source, start, end, iw, ih) if job.get("blur_background") is True else (0, 0)
+    blur_enabled = job.get("blur_background") is True
+    canvas_ratio = str(job.get("canvas_ratio") or ratio)
+    canvas_w, canvas_h = blur_canvas_dimensions(canvas_ratio, size) if blur_enabled else (target_w, target_h)
+    top, bottom = source_borders(job, source, start, end, iw, ih)
     active_h = ih - top - bottom
-    cw = min(iw, int(active_h * target_w / target_h))
-    ch = min(active_h, int(iw * target_h / target_w))
-    cw = max(2, cw - cw % 2)
-    ch = max(2, ch - ch % 2)
+    cw, ch, target_w, target_h = foreground_geometry(
+        iw, ih, top, bottom, target_w, target_h, blur_enabled and canvas_ratio == ratio)
+    if blur_enabled:
+        print(f"[blur] Source borders {top}/{bottom}px; sharp {target_w}x{target_h}; canvas {canvas_w}x{canvas_h}.", flush=True)
     # Avoid feeding a 270x480 image to an AI model when the cropped source
     # contains roughly 404x720 pixels. Preserve native source detail as far
     # as practical without producing a gigantic 4x AI intermediate.
@@ -799,8 +835,8 @@ def render(job: dict) -> dict:
     if bool(job.get("captions", True)):
         ass, caption_count = _make_subtitles(
             source, start, end, out,
-            target_w if detail_requested else render_w,
-            target_h if detail_requested else render_h,
+            canvas_w if blur_enabled else (target_w if detail_requested else render_w),
+            canvas_h if blur_enabled else (target_h if detail_requested else render_h),
             str(job.get("caption_style") or "bold"),
             int(job.get("caption_position", 78)),
             str(job.get("whisper_model") or "medium"),
@@ -812,8 +848,11 @@ def render(job: dict) -> dict:
             int(job.get("caption_size_percent", 100)),
             str(job.get("caption_case") or "lower"),
         )
-        if caption_count and not detail_requested:
-            vf.append(_ass_filter(ass))
+    compose_inline = blur_enabled and not ai_enabled and not detail_requested
+    if compose_inline and (render_w, render_h) != (canvas_w, canvas_h):
+        vf.append(blur_canvas_filter(render_w, render_h, canvas_w, canvas_h, job.get("blur_strength", 35)))
+    if caption_count and not detail_requested and (not blur_enabled or compose_inline):
+        vf.append(_ass_filter(ass))
     vf.append("format=yuv420p")
     beauty_stats = {}
     beauty_source = out / "beauty_source.mp4"
@@ -995,7 +1034,7 @@ def render(job: dict) -> dict:
             processed_info["fps"],
             None if fps_choice == "source" else float(fps),
             optical,
-            ass if caption_count else None,
+            ass if caption_count and not blur_enabled else None,
         )
         if (processed_info["width"], processed_info["height"]) != (target_w, target_h):
             # A neural failure must still export at the selected delivery size.
@@ -1025,13 +1064,15 @@ def render(job: dict) -> dict:
     if not dest.is_file() or dest.stat().st_size < 100_000:
         raise RuntimeError("Файл рендера не создан.")
     finished = probe(dest)
-    if job.get("blur_background") is True:
-        canvas_w, canvas_h = blur_canvas_dimensions(str(job.get("canvas_ratio") or "9:16"), size)
-        if (finished["width"], finished["height"]) != (canvas_w, canvas_h):
+    if blur_enabled and not compose_inline:
+        needs_canvas = (finished["width"], finished["height"]) != (canvas_w, canvas_h)
+        if needs_canvas or caption_count:
             progress("Заполняю поля размытым видео", 98)
             canvas_output = out / "film_canvas.mp4"
             graph = blur_canvas_filter(finished["width"], finished["height"], canvas_w, canvas_h,
-                                       job.get("blur_strength", 35))
+                                       job.get("blur_strength", 35)) if needs_canvas else "setsar=1"
+            if caption_count:
+                graph += "," + _ass_filter(ass)
             encode_accelerated([
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_complex_threads", "4" if turbo else "1", "-i", str(dest),
                 "-vf", graph, "-c:v", "libx264", "-preset", "medium", "-crf", "15",

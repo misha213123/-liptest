@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from film_render import (
     INPUT_DIR, FFMPEG, ROOT, _track_centres, probe, run, sec,
-    blur_canvas_dimensions, blur_canvas_filter, detect_letterbox,
+    blur_canvas_dimensions, blur_canvas_filter, source_borders, foreground_geometry,
 )
 from core.streamer_export import ASPECT_PRESETS
 from film_filters import color_filters, clean_hd_filters
@@ -51,12 +51,12 @@ def render_preview(job: dict, output: Path) -> dict:
     if dims["duration"]:
         frame_time = min(frame_time, max(0, dims["duration"] - 0.12))
     frame_time = max(0, frame_time)
-    top, bottom = detect_letterbox(source, start, min(end, dims["duration"] or end), iw, ih) if job.get("blur_background") is True else (0, 0)
+    blur_enabled = job.get("blur_background") is True
+    canvas_ratio = str(job.get("canvas_ratio") or ratio)
+    top, bottom = source_borders(job, source, start, min(end, dims["duration"] or end), iw, ih)
     active_h = ih-top-bottom
-    crop_w = min(iw, int(active_h * bx / by))
-    crop_h = min(active_h, int(iw * by / bx))
-    crop_w = max(2, crop_w-crop_w%2)
-    crop_h = max(2, crop_h-crop_h%2)
+    crop_w, crop_h, bx, by = foreground_geometry(
+        iw, ih, top, bottom, bx, by, blur_enabled and canvas_ratio == ratio)
     center_x, center_y = iw / 2, top + active_h / 2
     detected = False
     if bool(job.get("face_tracking", True)):
@@ -112,8 +112,8 @@ def render_preview(job: dict, output: Path) -> dict:
             strength=float(job.get("ai_detail_strength", 100)),
             speed=str(job.get("ai_detail_speed") or "balanced"),
         )
-    if job.get("blur_background") is True:
-        canvas_w, canvas_h = blur_canvas_dimensions(str(job.get("canvas_ratio") or "9:16"), 1080)
+    if blur_enabled:
+        canvas_w, canvas_h = blur_canvas_dimensions(canvas_ratio, 1080)
         for filename in (before, output):
             info = probe(filename)
             if (info["width"], info["height"]) != (canvas_w, canvas_h):
@@ -130,7 +130,7 @@ def render_preview(job: dict, output: Path) -> dict:
             "ai_detail_strength": detail_strength,
             "at": round(frame_time, 3), "face_detected": detected,
             "source_width": iw, "source_height": ih,
-            "crop_width": crop_w, "crop_height": crop_h}
+            "crop_width": crop_w, "crop_height": crop_h, "letterbox_top": top, "letterbox_bottom": bottom}
 
 
 if __name__ == "__main__":
