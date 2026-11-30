@@ -33,6 +33,142 @@ PRESETS = {
 }
 
 
+GRADE_PRESETS = {
+  "ultra_hdr": {
+    "gamma": 1.12,
+    "brightness": 0.05,
+    "contrast": 1.15,
+    "saturation": 1.2,
+    "grade_shadows": 20,
+    "grade_highlights": 15,
+    "grade_clarity": 25,
+    "remove_grain": 5,
+    "remove_blur": 55,
+    "color_tone": "neutral"
+  },
+  "vivid_8k": {
+    "gamma": 1.09,
+    "brightness": 0.045,
+    "contrast": 1.2,
+    "saturation": 1.3,
+    "grade_shadows": 15,
+    "grade_highlights": 20,
+    "grade_clarity": 35,
+    "remove_grain": 4,
+    "remove_blur": 65,
+    "color_tone": "neutral"
+  },
+  "cinema_pro": {
+    "gamma": 1.05,
+    "brightness": 0.015,
+    "contrast": 1.2,
+    "saturation": 1.1,
+    "grade_shadows": 8,
+    "grade_highlights": 20,
+    "grade_clarity": 15,
+    "remove_grain": 5,
+    "remove_blur": 45,
+    "color_tone": "warm"
+  },
+  "natural_hd": {
+    "gamma": 1.04,
+    "brightness": 0.02,
+    "contrast": 1.07,
+    "saturation": 1.08,
+    "grade_shadows": 8,
+    "grade_highlights": 10,
+    "grade_clarity": 15,
+    "remove_grain": 4,
+    "remove_blur": 45,
+    "color_tone": "neutral"
+  },
+  "dark_recovery": {
+    "gamma": 1.23,
+    "brightness": 0.07,
+    "contrast": 1.08,
+    "saturation": 1.13,
+    "grade_shadows": 35,
+    "grade_highlights": 20,
+    "grade_clarity": 18,
+    "remove_grain": 10,
+    "remove_blur": 40,
+    "color_tone": "neutral"
+  }
+}
+
+def resolve_grade(job):
+    """Use one grading configuration for thumbnails and actual export."""
+    name = job.get("grade_preset")
+    if name is None:
+        return job
+    if name not in GRADE_PRESETS and name != "custom":
+        raise ValueError("Неизвестный пресет цветокоррекции.")
+    return {**GRADE_PRESETS.get(name, {}), **job, "advanced_grade": True}
+
+
+def adapt_grade(job, source, start, end, top=0, bottom=0):
+    """Estimate exposure once per clip. Constant settings avoid flicker.
+    This is not a per-frame auto-exposure or HDR conversion.
+    """
+    job = resolve_grade(job)
+    if not job.get("advanced_grade") or job.get("grade_adaptive") is not True:
+        return job
+    try:
+        import cv2
+        import numpy as np
+        cap = cv2.VideoCapture(str(source))
+        values = []
+        try:
+            if cap.isOpened():
+                for fraction in (.12,.30,.50,.70,.88):
+                    cap.set(cv2.CAP_PROP_POS_MSEC,(start+(end-start)*fraction)*1000)
+                    ok,frame = cap.read()
+                    if not ok or frame is None:
+                        continue
+                    height = frame.shape[0]
+                    # Ignore letterbox edges during exposure analysis.
+                    lo, hi = max(top,height//10), min(height-bottom,height-height//10)
+                    if hi<=lo:
+                        continue
+                    gray = cv2.cvtColor(cv2.resize(frame[lo:hi],(160,90)),cv2.COLOR_BGR2GRAY)
+                    mid, high = np.percentile(gray,(50,92))
+                    if high<20:
+                        continue
+                    values.append((float(mid),float(high)))
+        finally:
+            cap.release()
+        if len(values)<2:
+            return {**job,"grade_adaptation":"Недостаточно кадров: применены ручные настройки"}
+        mid, high = np.median(values,axis=0)
+        lift = max(-.025,min(.035,(95-float(mid))*.00055))
+        if high>220:
+            lift = min(lift,0)
+        extra_shadows = max(0,min(10,(85-float(mid))*.20))
+        extra_highlights = max(0,min(10,(float(high)-205)*.25))
+        return {**job,
+                "brightness":max(-.20,min(.25,float(job.get("brightness",0))+lift)),
+                "grade_shadows":min(40,_percent(job,"grade_shadows")+extra_shadows),
+                "grade_highlights":min(40,_percent(job,"grade_highlights")+extra_highlights),
+                "grade_adaptation":f"Автоэкспозиция клипа: яркость {lift:+.3f}, тени +{extra_shadows:.0f}%, света +{extra_highlights:.0f}%"}
+    except Exception:
+        return {**job,"grade_adaptation":"Автоэкспозиция недоступна: применены ручные настройки"}
+
+
+def tone_curve(gamma, brightness, contrast, shadows, highlights):
+    """A bounded luma LUT, anchored at black and white. Preserve headroom
+    instead of adding a hard offset that clips highlights or crushes blacks.
+    FFmpeg minval/maxval account for the component range/bit depth.
+    """
+    x = "ld(0)"
+    curve = (f"{x}+{4*brightness:.5f}*{x}*(1-{x})"
+             f"+{2*(contrast-1):.5f}*{x}*(1-{x})*(2*{x}-1)"
+             f"+{4*shadows:.5f}*{x}*pow(1-{x},3)"
+             f"-{4*highlights:.5f}*pow({x},3)*(1-{x})")
+    expr = (f"st(0,pow(clip((val-minval)/(maxval-minval),0,1),{1/gamma:.6f}));"
+            f"clip(minval+(maxval-minval)*({curve}),minval,maxval)")
+    return f"lutyuv=y='{expr}'"
+
+
 def _percent(job: dict, key: str, default: int = 0) -> float:
     """Return a safe, finite 0..100 slider value (no arbitrary FFmpeg flags)."""
     import math
@@ -111,6 +247,7 @@ def clean_hd_filters(job: dict) -> tuple[list[str], list[str]]:
     Avoid wiping out skin texture in already compressed 480p/720p material.
     Thumbnail and export use the same filters; never add artificial grain.
     """
+    job = resolve_grade(job)
     grain = _percent(job, "remove_grain") / 100
     blur = _percent(job, "remove_blur") / 100
     pre, post = [], []
@@ -122,7 +259,11 @@ def clean_hd_filters(job: dict) -> tuple[list[str], list[str]]:
         # Sharpen real source pixels before upscale; avoid amplifying the
         # interpolation softness by trying to sharpen only the 4K output.
         pre.append(f"unsharp=3:3:{.95*blur:.3f}:3:3:0")
-    # Disable legacy sharpness and grain defaults: only four visible controls.
+    if job.get("advanced_grade"):
+        clarity = _percent(job, "grade_clarity") / 100
+        if clarity:
+            pre.append(f"unsharp=7:7:{.42*clarity:.3f}:7:7:0")
+    # Disable legacy sharpness and grain defaults; use shared grading below.
     post.extend(color_filters({**job, "clean_hd": False, "remove_grain": 0,
                                "remove_blur": 0, "artifact_reduction": 0,
                                "denoise": 0, "microdetail": 0,
@@ -134,6 +275,7 @@ def clean_hd_filters(job: dict) -> tuple[list[str], list[str]]:
 
 
 def color_filters(job: dict, ai_enabled: bool = False, preview: bool = False) -> list[str]:
+    job = resolve_grade(job)
     if job.get("clean_hd") is True:
         pre, post = clean_hd_filters(job)
         return pre + post
@@ -165,10 +307,15 @@ def color_filters(job: dict, ai_enabled: bool = False, preview: bool = False) ->
         after = [f for f in after if not f.startswith("unsharp=")]
     if cleanup_pre:
         after = [f for f in after if not f.startswith("noise=")]
-    filters = cleanup_pre + before + [(
-        f"eq=brightness={brightness:.3f}:gamma={gamma:.3f}:"
-        f"contrast={contrast:.3f}:saturation={saturation:.3f}"
-    )]
+    if job.get("advanced_grade"):
+        shadows = min(.40, _percent(job, "grade_shadows") / 100)
+        highlights = min(.40, _percent(job, "grade_highlights") / 100)
+        grading = [tone_curve(gamma, brightness, contrast, shadows, highlights),
+                   f"eq=saturation={saturation:.3f}"]
+    else:
+        grading = [f"eq=brightness={brightness:.3f}:gamma={gamma:.3f}:"
+                   f"contrast={contrast:.3f}:saturation={saturation:.3f}"]
+    filters = cleanup_pre + before + grading
     filters += TONES[tone]
     filters += cleanup_post + after
     return filters

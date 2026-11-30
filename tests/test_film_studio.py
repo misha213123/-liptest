@@ -974,6 +974,25 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr[:1100])
 
+    def test_professional_grade_presets_ffmpeg(self):
+        import shutil
+        import subprocess
+        from film_filters import GRADE_PRESETS, clean_hd_filters, resolve_grade
+        self.assertEqual(len(GRADE_PRESETS),5)
+        for name in GRADE_PRESETS:
+            job={"grade_preset":name,"clean_hd":True}
+            pre,post=clean_hd_filters(job)
+            self.assertTrue(any(x.startswith("lutyuv=") for x in post))
+            self.assertTrue(any(x.startswith("unsharp=7:7") for x in pre))
+            self.assertEqual(resolve_grade({**job,"brightness":0})["brightness"],0)
+            ffmpeg=shutil.which("ffmpeg")
+            if ffmpeg:
+                result=subprocess.run([ffmpeg,"-hide_banner","-loglevel","error",
+                    "-f","lavfi","-i","testsrc2=size=128x72:rate=5:duration=1",
+                    "-vf",",".join(pre+["scale=256:144:flags=lanczos"]+post),
+                    "-frames:v","2","-f","null","-"],capture_output=True,text=True,timeout=25)
+                self.assertEqual(result.returncode,0,name+": "+result.stderr)
+
     def test_restoration_ffmpeg_filter_graph_when_installed(self):
         import shutil
         import subprocess

@@ -39,7 +39,7 @@ from film_openai import transcribe_openai, availability as openai_availability
 from film_openai_max import transcribe_max
 from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
-from film_filters import color_filters, clean_hd_filters
+from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_beauty import (
     settings as beauty_settings, active as beauty_active,
     preflight as beauty_preflight, process_clip as beauty_process_clip,
@@ -772,6 +772,9 @@ def render(job: dict) -> dict:
     canvas_ratio = str(job.get("canvas_ratio") or ratio)
     canvas_w, canvas_h = blur_canvas_dimensions(canvas_ratio, size) if blur_enabled else (target_w, target_h)
     top, bottom = source_borders(job, source, start, end, iw, ih)
+    job = adapt_grade(job, source, start, end, top, bottom)
+    if job.get("grade_adaptation"):
+        print("[color] " + job["grade_adaptation"], flush=True)
     active_h = ih - top - bottom
     cw, ch, target_w, target_h = foreground_geometry(
         iw, ih, top, bottom, target_w, target_h, blur_enabled and canvas_ratio == ratio)

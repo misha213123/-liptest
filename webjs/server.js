@@ -1718,6 +1718,7 @@ except Exception as e:
               face_detected: !!details.face_detected,
               ai_preview: !!details.ai_preview,
               at: details.at,
+              grade_adaptation: String(details.grade_adaptation||'').slice(0,200),
               width: details.width, height: details.height,
               letterbox_top: Number(details.letterbox_top)||0, letterbox_bottom:Number(details.letterbox_bottom)||0,
               image_data: 'data:image/jpeg;base64,' + bytes.toString('base64'),
