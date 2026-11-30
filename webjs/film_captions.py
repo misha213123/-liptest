@@ -28,6 +28,27 @@ STYLES = {
               "bold": 1, "border": 3, "thickness": 2, "shadow": 0, "uppercase": False},
 }
 
+STYLES.update({
+    "gold": {**STYLES["bold"], "color": "&H005AD6FF", "secondary": "&H00FFFFFF"},
+    "orange": {**STYLES["bold"], "color": "&H00469CFF", "secondary": "&H00FFFFFF"},
+    "mint": {**STYLES["minimal"], "color": "&H00CFFFA7", "secondary": "&H00FFFFFF"},
+    "ice": {**STYLES["bold"], "color": "&H00FFDF8D", "secondary": "&H00FFFFFF"},
+    "pink": {**STYLES["bold"], "color": "&H00D69FFF", "secondary": "&H00FFFFFF"},
+    "red": {**STYLES["bold"], "color": "&H00635EFF", "secondary": "&H00FFFFFF"},
+    "purple": {**STYLES["bold"], "color": "&H00FFA0C4", "secondary": "&H00FFFFFF"},
+    "outline": {**STYLES["bold"], "color": "&H00FFFFFF", "secondary": "&H00FFFFFF", "thickness": 6, "shadow": 1},
+    "news": {**STYLES["boxed"], "color": "&H00FFFFFF", "secondary": "&H00FFFFFF", "factor": .055},
+    "poster": {**STYLES["bold"], "color": "&H00C8F0FF", "secondary": "&H00FFFFFF", "factor": .090},
+    "serif": {**STYLES["cinema"], "color": "&H00DFF4FF", "secondary": "&H00FFFFFF", "font": "Georgia"},
+    "comic": {**STYLES["bold"], "color": "&H006EF2FF", "secondary": "&H00FFFFFF", "thickness": 5},
+    "pop": {**STYLES["bold"], "color": "&H00FFFFFF", "secondary": "&H00FFFFFF", "pop": True},
+    "karaoke_orange": {**STYLES["karaoke"], "color": "&H00469CFF", "secondary": "&H00FFFFFF", "karaoke": True},
+    "karaoke_mint": {**STYLES["karaoke"], "color": "&H00C0FF8D", "secondary": "&H00FFFFFF", "karaoke": True},
+    "karaoke_blue": {**STYLES["karaoke"], "color": "&H00FFCC77", "secondary": "&H00FFFFFF", "karaoke": True},
+    "karaoke_pink": {**STYLES["karaoke"], "color": "&H00CF91FF", "secondary": "&H00FFFFFF", "karaoke": True},
+    "karaoke_red": {**STYLES["karaoke"], "color": "&H006868FF", "secondary": "&H00FFFFFF", "karaoke": True},
+})
+
 
 def validate(style: str, position: int = 78) -> tuple[str, int]:
     style = str(style or "bold").lower()
@@ -168,6 +189,7 @@ def subtitle_ass(
     offset: float = 0.0, words_per_caption: int = 3,
     remove_punctuation: bool = False,
     size_percent: int = 100, letter_case: str = "source",
+    font_family: str = "",
 ) -> tuple[str, int]:
     """Create ASS cues with configurable words, no invented word timestamps."""
     style, position = validate(style, position)
@@ -179,7 +201,11 @@ def subtitle_ass(
         raise ValueError("Сдвиг субтитров должен быть от -5 до +5 секунд.")
     if not isinstance(remove_punctuation, bool):
         raise ValueError("Настройка пунктуации должна быть true/false.")
-    data = STYLES[style]
+    data = dict(STYLES[style])
+    if font_family:
+        if any(ch in font_family for ch in ",\r\n{}\\") or len(font_family) > 100:
+            raise ValueError("Некорректное имя шрифта.")
+        data["font"] = font_family
     font_size = max(8, round(width * data["factor"] * size_percent / 100))
     margin_v = max(1, round(height * (100 - position) / 100))
     margin_x = max(18, round(width * .04))
@@ -197,7 +223,7 @@ def subtitle_ass(
                 continue
             begin = max(0.0, float(nonempty[0][0].start) + offset)
             end = max(begin + 0.04, float(nonempty[-1][0].end) + offset)
-            if style == "karaoke":
+            if style == "karaoke" or data.get("karaoke"):
                 chunks = []
                 previous = begin
                 for word, word_text in nonempty:
@@ -209,7 +235,8 @@ def subtitle_ass(
                 value = " ".join(chunks)
             else:
                 value = " ".join(part for _, part in nonempty)
-                value = r"{\fad(50,80)}" + value
+                value = (r"{\fscx86\fscy86\t(0,120,\fscx100\fscy100)\fad(25,70)}"
+                         if data.get("pop") else r"{\fad(50,80)}") + value
         else:
             segment = payload
             value = apply_caption_case(
@@ -253,11 +280,12 @@ def save_ass(
     position: int, offset: float = 0.0, words_per_caption: int = 3,
     remove_punctuation: bool = False,
     size_percent: int = 100, letter_case: str = "source",
+    font_family: str = "",
 ) -> int:
     content, count = subtitle_ass(
         segments, width, height, style, position, offset,
         words_per_caption, remove_punctuation,
-        size_percent, letter_case,
+        size_percent, letter_case, font_family,
     )
     Path(path).write_text(content, encoding="utf-8")
     return count

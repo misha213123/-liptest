@@ -753,7 +753,8 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
         from film_captions import subtitle_ass, STYLES
         words = [NS(start=0, end=.34, word="hello"), NS(start=.34, end=.82, word="world")]
         segments = [NS(start=0, end=.82, text="hello world", words=words)]
-        self.assertEqual(set(STYLES), {"bold", "karaoke", "cinema", "minimal", "boxed"})
+        self.assertTrue({"bold", "karaoke", "cinema", "minimal", "boxed"}.issubset(STYLES))
+        self.assertGreaterEqual(len(STYLES), 20)
         for name in STYLES:
             text, count = subtitle_ass(segments, 360, 640, name, 78)
             self.assertEqual(count, 1)
@@ -766,6 +767,19 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
                 self.assertIn("HELLO WORLD", text)
             if name == "boxed":
                 self.assertIn("1,0,0,0,100,100,0,0,3,", text)
+
+    def test_font_catalog_and_same_canvas_geometry(self):
+        from film_fonts import FONTS
+        from film_render import foreground_geometry, blur_canvas_filter
+        from film_captions import subtitle_ass
+        self.assertGreaterEqual(len(FONTS), 30)
+        cw, ch, fw, fh = foreground_geometry(1280,720,90,90,1350,1080,True)
+        self.assertEqual((cw,ch),(1280,540))
+        self.assertEqual(fw,1350)
+        self.assertLess(fh,1080)
+        self.assertIn("overlay=", blur_canvas_filter(fw,fh,1350,1080))
+        ass, _ = subtitle_ass([],1350,1080,"karaoke_mint",78,font_family="Montserrat")
+        self.assertIn("Style: Default,Montserrat,",ass)
 
     def test_caption_word_grouping_crosses_whisper_segment_boundaries(self):
         from types import SimpleNamespace as NS

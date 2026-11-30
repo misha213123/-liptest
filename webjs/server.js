@@ -1512,6 +1512,29 @@ except Exception as e:
       return;
     }
 
+    if (p === '/api/film/caption-font' && req.method === 'GET') {
+      if (!isLocalRequest(req)) return json(res,403,{error:'Local only.'});
+      const name=u.searchParams.get('name')||'', weight=u.searchParams.get('weight')||'400';
+      if (!/^[A-Za-z0-9 ]{1,60}$/.test(name)||!['400','700'].includes(weight))
+        return json(res,400,{error:'Invalid font.'});
+      execFile(PY,[path.join(__dirname,'film_fonts.py'),name,weight],{
+        timeout:90000,maxBuffer:8192,windowsHide:true,
+        env:{...process.env,PYTHONIOENCODING:'utf-8'}
+      },(err,stdout)=>{
+        if(err)return json(res,422,{error:'Не удалось загрузить шрифт.'});
+        try{
+          const font=path.resolve(String(stdout||'').trim());
+          const root=path.resolve(ROOT,'output','film_fonts')+path.sep;
+          if(!font.startsWith(root)||path.extname(font)!=='.ttf')throw Error('Invalid font path.');
+          const data=fs.readFileSync(font);
+          if(data.length>8*1024*1024)throw Error('Font too large.');
+          res.writeHead(200,{'Content-Type':'font/ttf','Content-Length':data.length,'Cache-Control':'private, max-age=86400'});
+          res.end(data);
+        }catch(e){return json(res,422,{error:'Шрифт недоступен.'});}
+      });
+      return;
+    }
+
     if (p === '/api/film/openai/status' && req.method === 'GET') {
       if (!isLocalRequest(req)) {
         return json(res, 403, { error: 'Available only on this computer.' });

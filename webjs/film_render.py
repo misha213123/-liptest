@@ -37,7 +37,7 @@ from film_video2x import (
 from film_runtime import face_detector, optional_profile_detector, transcribe_segments
 from film_openai import transcribe_openai, availability as openai_availability
 from film_openai_max import transcribe_max
-from film_captions import save_ass, validate as validate_caption_style
+from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
 from film_filters import color_filters, clean_hd_filters
 from film_beauty import (
@@ -595,8 +595,18 @@ def _make_subtitles(
     remove_punctuation: bool = False,
     caption_size_percent: int = 100,
     caption_case: str = "source",
+    caption_font: str = "",
 ):
-    validate_caption_style(style, position)
+    style, position = validate_caption_style(style, position)
+    font_family = ""
+    if caption_font:
+        from film_fonts import ensure_font
+        import shutil
+        progress("Подготавливаю выбранный шрифт субтитров", 23)
+        font_file, font_family = ensure_font(caption_font, bool(STYLES[style]["bold"]))
+        font_dir = out / "caption_fonts"
+        font_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(font_file, font_dir / font_file.name)
     engine = str(engine or "local").lower()
     if engine not in ("local", "openai", "openai_max"):
         raise ValueError("Неизвестный движок распознавания речи.")
@@ -633,7 +643,7 @@ def _make_subtitles(
     count = save_ass(
         segments, ass, w, h, style, position, offset,
         words_per_caption, remove_punctuation,
-        caption_size_percent, caption_case,
+        caption_size_percent, caption_case, font_family,
     )
     progress(
         f"Субтитры готовы: {count} фрагментов · шаблон {style} · "
@@ -647,6 +657,11 @@ def _ass_filter(path: Path) -> str:
     # FFmpeg filtergraph escaping for Windows drive colon, backslashes and quotes.
     name = str(path.resolve()).replace("\\", "/")
     name = name.replace(":", "\\:").replace("'", "\\'")
+    font_dir = path.parent / "caption_fonts"
+    if font_dir.is_dir():
+        directory = str(font_dir.resolve()).replace("\\", "/")
+        directory = directory.replace(":", "\\:").replace("'", "\\'")
+        return f"ass=filename='{name}':fontsdir='{directory}'"
     return f"ass=filename='{name}'"
 
 
@@ -847,6 +862,7 @@ def render(job: dict) -> dict:
             job.get("caption_no_punctuation", False),
             int(job.get("caption_size_percent", 100)),
             str(job.get("caption_case") or "lower"),
+            str(job.get("caption_font") or ""),
         )
     compose_inline = blur_enabled and not ai_enabled and not detail_requested
     if compose_inline and (render_w, render_h) != (canvas_w, canvas_h):
