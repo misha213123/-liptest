@@ -1520,8 +1520,12 @@ except Exception as e:
       execFile(PY,[path.join(__dirname,'film_fonts.py'),name,weight],{
         timeout:90000,maxBuffer:8192,windowsHide:true,
         env:{...process.env,PYTHONIOENCODING:'utf-8'}
-      },(err,stdout)=>{
-        if(err)return json(res,422,{error:'Не удалось загрузить шрифт.'});
+      },(err,stdout,stderr)=>{
+        if(err){
+          const detail=String(stderr||'');
+          const reason=/fontTools|fonttools/i.test(detail)?'Не установлен fonttools.':/HTTP Error 404/i.test(detail)?'Файл шрифта не найден у поставщика.':/целостность|целостности/i.test(detail)?'Проверка целостности шрифта не прошла.':/алфавита/i.test(detail)?'Нет полного русского алфавита.':/лицензию/i.test(detail)?'Не удалось проверить лицензию.':/timed out|timeout|urlopen|SSL/i.test(detail)?'Ошибка подключения к поставщику шрифта.':'Не удалось подготовить файл шрифта.';
+          return json(res,422,{error:reason});
+        }
         try{
           const font=path.resolve(String(stdout||'').trim());
           const root=path.resolve(ROOT,'output','film_fonts')+path.sep;

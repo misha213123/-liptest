@@ -77,8 +77,14 @@ def render_preview(job: dict, output: Path) -> dict:
     y = min(ih-bottom-crop_h, max(top, round(center_y - crop_h / 2)))
     # Keep the preview at native crop detail (up to 1080 px wide); the browser
     # scales it for display, but never receives the old 360 px thumbnail.
-    w = min(1080, max(2, crop_w - crop_w % 2))
-    h = max(2, int(round(w * by / bx / 2) * 2))
+    if job.get("preview_quality") == "hd":
+        # Preview at the chosen composition's HD dimensions (max 1920 on
+        # the long edge), without promising additional recovered detail.
+        factor = min(1.0, 1920 / max(bx, by))
+        w, h = max(2, round(bx*factor/2)*2), max(2, round(by*factor/2)*2)
+    else:
+        w = min(1080, max(2, crop_w - crop_w % 2))
+        h = max(2, int(round(w * by / bx / 2) * 2))
     detail_strength = float(job.get("ai_detail_strength", 100))
     neural_preview = job.get("ai_detail_preview", False) is True and detail_strength > 0
     if neural_preview:
@@ -95,7 +101,7 @@ def render_preview(job: dict, output: Path) -> dict:
         run([
             FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
             "-ss", str(frame_time), "-i", str(source), "-frames:v", "1",
-            "-vf", ",".join(filters), "-q:v", "2", str(filename)
+            "-vf", ",".join(filters), "-q:v", "1", str(filename)
         ], timeout=75)
         if not filename.exists() or filename.stat().st_size < 500:
             raise RuntimeError("FFmpeg не смог сформировать миниатюру.")
@@ -122,7 +128,7 @@ def render_preview(job: dict, output: Path) -> dict:
                                            job.get("blur_strength", 35))
                 run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
                      "-i", str(filename), "-vf", graph, "-frames:v", "1",
-                     "-q:v", "2", str(tmp)], timeout=75)
+                     "-q:v", "1", str(tmp)], timeout=75)
                 tmp.replace(filename)
         w, h = canvas_w, canvas_h
     return {"ok": True, "width": w, "height": h,

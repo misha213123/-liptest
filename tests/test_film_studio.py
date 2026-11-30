@@ -1043,17 +1043,35 @@ class FilmThumbnailTests(unittest.TestCase):
                 }, destination)
             self.assertTrue(result["ok"])
             self.assertEqual(result["at"], 5)
-            self.assertEqual((result["width"], result["height"]), (360, 640))
+            self.assertEqual((result["width"], result["height"]), (404, 718))
             self.assertEqual(result["face_detected"], False)
             self.assertEqual(len(recorded), 2)
             self.assertEqual(recorded[0][recorded[0].index("-ss") + 1], "5.0")
             original = recorded[0][recorded[0].index("-vf") + 1]
             filters = recorded[1][recorded[1].index("-vf") + 1]
             self.assertIn("crop=404:720", filters)
-            self.assertIn("scale=360:640", filters)
+            self.assertIn("scale=404:718", filters)
             self.assertNotIn("colorbalance=", original)
             self.assertIn("colorbalance=", filters)
             self.assertTrue(destination.with_name("thumbnail_before.jpg").exists())
+
+    def test_hd_preview_dimensions(self):
+        import tempfile
+        from unittest.mock import patch
+        import film_preview
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            name = "0123456789abcdef01234567.mp4"
+            (base / name).write_bytes(b"fake")
+            def fake(command, timeout=0):
+                Path(command[-1]).write_bytes(b"\xff\xd8"+b"0"*800)
+                self.assertIn("scale=1080:1920:flags=lanczos",command[command.index("-vf")+1])
+            with patch.object(film_preview,"INPUT_DIR",base), \
+                 patch.object(film_preview,"probe",return_value={"width":1280,"height":720,"duration":60,"fps":25}), \
+                 patch.object(film_preview,"run",side_effect=fake):
+                result=film_preview.render_preview({"input_id":name,"start":0,"end":10,
+                    "ratio":"9:16","preview_quality":"hd","face_tracking":False},base/"thumb.jpg")
+            self.assertEqual((result["width"],result["height"]),(1080,1920))
 
     def test_invalid_frame_position_does_not_process(self):
         import tempfile

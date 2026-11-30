@@ -150,6 +150,22 @@
     .caption-font-list button[aria-pressed="true"]::after{content:"✓";color:#ffb36b}
     #fontDemo{background:#161418;border:1px solid #584032;border-radius:8px;line-height:1.3}
     @media(max-width:600px){#captionStudio .caption-gallery,.caption-font-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    /* A preview has the exact export aspect ratio, never a squeezed image. */
+    @media(min-width:1200px){.columns{grid-template-columns:195px minmax(0,1fr) minmax(350px,440px)}}
+    @media(min-width:1600px){.columns{grid-template-columns:205px minmax(0,1fr) minmax(390px,490px)}}
+    .preview-stage{display:grid;place-items:center;min-width:0;background:#100e10;border-radius:12px;padding:8px;border:1px solid #49372e}
+    .preview-stage .preview{--preview-ratio:.5625;--preview-max-height:52vh;width:min(100%,calc(var(--preview-max-height) * var(--preview-ratio)));height:auto;max-width:100%;max-height:none;margin:0;box-sizing:border-box}
+    .preview-stage:fullscreen{background:#08080a;display:grid;place-items:center;padding:14px}
+    .preview-stage:fullscreen .preview{--preview-max-height:calc(100vh - 36px);max-width:calc(100vw - 36px)}
+    .preview-titlebar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+    .preview-titlebar h2{margin:0}
+    .preview-titlebar button{font-size:12px;padding:8px 10px}
+    .preview-tools{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}
+    .preview-tools button{flex:1;font-size:12px;padding:8px}
+    #previewFontState{font-size:12px;line-height:1.45;color:#e8c2a1;margin:7px 0}
+    #previewFontState[data-error="true"]{color:#ffb5a3}
+    .caption-sample{box-sizing:border-box;overflow-wrap:normal;line-height:1.15}
+    @media(max-width:900px){.preview-stage .preview{--preview-max-height:60vh}}
   </style>
 </head>
 <body>
@@ -540,13 +556,18 @@
 
     <aside>
       <section class="card">
-        <h2>Предпросмотр результата</h2>
+        <div class="preview-titlebar"><h2>Предпросмотр HD</h2><button id="expandPreview" type="button" class="secondary">⛶ На весь экран</button></div>
+        <div class="preview-stage" id="previewStage">
         <div id="preview" class="preview">
           <span id="emptyPreview" class="muted" style="text-align:center;padding:20px">Импортируй серию и нажми «Показать миниатюру»</span>
           <img id="previewImage" alt="Кадр с выбранным кадрированием и цветокоррекцией" hidden>
           <div id="captionSample" class="caption-sample" data-style="bold" role="slider" aria-label="Перетащите субтитры по вертикали" aria-valuemin="10" aria-valuemax="95" tabindex="0" hidden>когда всё изменилось</div>
           <video id="resultVideo" controls playsinline hidden></video>
         </div>
+        </div>
+        <div class="preview-tools"><button id="editPreviewBtn" type="button">Редактируемый кадр</button><button id="showResultBtn" class="secondary" type="button" disabled>Готовый MP4</button></div>
+        <div id="previewFontState" role="status">Шрифт: по шаблону · пример оформления</div>
+        <div id="previewFrameMeta" class="hint">Кадр ещё не загружен</div>
         <div style="margin-top:14px">
           <label for="previewPosition">Какой кадр из выбранного отрезка: <strong id="previewPositionLabel">50%</strong></label>
           <div class="row" style="align-items:center">
@@ -758,12 +779,18 @@ function timestamp(text){
   if(!parts.length||parts.length>3||parts.some(x=>!Number.isFinite(x)||x<0))return NaN;
   return parts.reduce((a,b)=>a*60+b,0);
 }
+function setPreviewGeometry(w,h){
+  if(!(w>0&&h>0))return;
+  const frame=$('preview');
+  frame.style.aspectRatio=w+' / '+h;
+  frame.style.setProperty('--preview-ratio',String(w/h));
+}
 function updateSize(){
   const size=Number($('size').value), ratio=$('blurBackground').checked&&$('canvasRatio').value!=='same'?$('canvasRatio').value:$('ratio').value;
   const dims={'9:16':[1080,1920],'4:5':[1080,1350],'5:4':[1350,1080],'1:1':[1080,1080],
     '3:4':[1080,1440],'2:3':[1080,1620],'4:3':[1440,1080],'16:9':[1920,1080],'21:9':[2520,1080],
     '3:2':[1620,1080],'5:3':[1800,1080],'2:1':[2160,1080],'9:21':[1080,2520]}[ratio];
-  $('preview').style.aspectRatio=dims[0]+' / '+dims[1];
+  setPreviewGeometry(dims[0],dims[1]);
   $('outputMeta').textContent='Формат: '+ratio+' · '+Math.round(dims[0]*size/1080)+'×'+Math.round(dims[1]*size/1080)+' · '+($('fps').value==='source'?'FPS источника':$('fps').value+' FPS');
 }
 ['size','ratio','fps'].forEach(id=>{
@@ -822,23 +849,80 @@ $('cancelFilmBtn').onclick=async()=>{
 };
 applySmoothVividPreset(false);
 const captionThemes={"bold":{"factor":0.074,"bold":true,"color":"#fff","upper":true},"karaoke":{"factor":0.068,"bold":true,"color":"#fff","highlight":"#ffff00"},"cinema":{"factor":0.056,"bold":false,"color":"#fff","font":"Segoe UI"},"minimal":{"factor":0.063,"bold":true,"color":"#fff","font":"Segoe UI"},"boxed":{"factor":0.061,"bold":true,"color":"#fff","box":true},"gold":{"factor":0.074,"bold":true,"color":"#ffd65a","box":false,"font":"Arial","upper":true,"pop":false},"orange":{"factor":0.074,"bold":true,"color":"#ff9c46","box":false,"font":"Arial","upper":true,"pop":false},"mint":{"factor":0.063,"bold":true,"color":"#a7ffcf","box":false,"font":"Segoe UI","upper":false,"pop":false},"ice":{"factor":0.074,"bold":true,"color":"#8ddfff","box":false,"font":"Arial","upper":true,"pop":false},"pink":{"factor":0.074,"bold":true,"color":"#ff9fd6","box":false,"font":"Arial","upper":true,"pop":false},"red":{"factor":0.074,"bold":true,"color":"#ff5e63","box":false,"font":"Arial","upper":true,"pop":false},"purple":{"factor":0.074,"bold":true,"color":"#c4a0ff","box":false,"font":"Arial","upper":true,"pop":false},"outline":{"factor":0.074,"bold":true,"color":"#ffffff","box":false,"font":"Arial","upper":true,"pop":false},"news":{"factor":0.055,"bold":true,"color":"#ffffff","box":true,"font":"Arial","upper":false,"pop":false},"poster":{"factor":0.09,"bold":true,"color":"#fff0c8","box":false,"font":"Arial","upper":true,"pop":false},"serif":{"factor":0.056,"bold":false,"color":"#fff4df","box":false,"font":"Georgia","upper":false,"pop":false},"comic":{"factor":0.074,"bold":true,"color":"#fff26e","box":false,"font":"Arial","upper":true,"pop":false},"pop":{"factor":0.074,"bold":true,"color":"#ffffff","box":false,"font":"Arial","upper":true,"pop":true},"karaoke_orange":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#ff9c46","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_mint":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#8dffc0","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_blue":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#77ccff","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_pink":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#ff91cf","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_red":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#ff6868","box":false,"font":"Arial","upper":false,"pop":false}};
-let loadedCaptionFont='', captionFontSequence=0, selectedFace=null;
+let loadedCaptionFont='', captionFontSequence=0, selectedFace=null, selectedFontAlias='';
+let fontLoadController=null;
+const browserFontCache=new Map();
+let stillDimensions=null, resultDimensions=null;
+function showEditableFrame(){
+  const video=$('resultVideo');
+  if(!video.hidden){video.pause();video.hidden=true;}
+  if(previewLoaded&&previewGraded){
+    $('previewImage').src=showProcessed?previewGraded:previewOriginal;
+    $('previewImage').hidden=false;$('emptyPreview').hidden=true;
+    if(stillDimensions)setPreviewGeometry(...stillDimensions);
+  }else{
+    $('previewImage').hidden=true;$('emptyPreview').hidden=false;
+    if(uploadedId&&!previewWorking)scheduleFilmPreview();
+  }
+  $('captionSample').hidden=!$('captions').checked;
+  $('editPreviewBtn').classList.remove('secondary');
+  $('showResultBtn').classList.add('secondary');
+}
+function setFontStatus(message,error=false){
+  status('fontStatus',message);
+  status('previewFontState',message);
+  $('previewFontState').dataset.error=String(error);
+}
 function captionTheme(){return captionThemes[captionStyle]||captionThemes.bold;}
 async function loadSelectedCaptionFont(){
   const name=$('captionFont').value, theme=captionTheme(), weight=theme.bold?'700':'400';
   const key=name+'|'+weight, seq=++captionFontSequence;
-  if(!name){loadedCaptionFont='';if(selectedFace)document.fonts.delete(selectedFace);selectedFace=null;status('fontStatus','Используется шрифт шаблона.');refreshCaptionDemo();return;}
-  if(loadedCaptionFont===key){refreshCaptionDemo();return;}
-  loadedCaptionFont='';
-  if(selectedFace)document.fonts.delete(selectedFace);selectedFace=null;
-  status('fontStatus','Загружаю '+name+' для предпросмотра и экспорта...');
+  showEditableFrame();
+  if(fontLoadController)fontLoadController.abort();
+  if(!name){
+    loadedCaptionFont='';selectedFontAlias='';selectedFace=null;
+    setFontStatus('Шрифт по шаблону · пример оформления');refreshCaptionDemo();return;
+  }
+  if(loadedCaptionFont===key&&selectedFace?.status==='loaded'){
+    setFontStatus(name+' · применён к предпросмотру и MP4');refreshCaptionDemo();return;
+  }
+  loadedCaptionFont='';selectedFontAlias='';selectedFace=null;
+  setFontStatus('Загружаю '+name+'…');
+  refreshCaptionDemo();
+  const controller=new AbortController();fontLoadController=controller;
   try{
-    const face=new FontFace('FilmSelectedFont','url("/api/film/caption-font?name='+encodeURIComponent(name)+'&weight='+weight+'")');
-    await face.load();
+    let entry=browserFontCache.get(key);
+    if(!entry){
+      // A distinct family for every face prevents stale glyph caches.
+      const alias='FilmFont_'+name.replace(/[^A-Za-z0-9]/g,'_')+'_'+weight;
+      const response=await fetch('/api/film/caption-font?name='+encodeURIComponent(name)+'&weight='+weight+'&v=2',{signal:controller.signal});
+      if(!response.ok){
+        let message='HTTP '+response.status;
+        try{message=(await response.json()).error||message}catch{}
+        throw new Error(message);
+      }
+      const bytes=await response.arrayBuffer();
+      if(bytes.byteLength<1000)throw Error('Получен пустой файл шрифта');
+      const face=new FontFace(alias,bytes,{weight:'400',style:'normal'});
+      await face.load();
+      document.fonts.add(face);
+      entry={face,alias};browserFontCache.set(key,entry);
+      // Bound the browser cache; fonts on disk remain intact.
+      if(browserFontCache.size>12){
+        const oldest=browserFontCache.keys().next().value;
+        if(oldest!==key){document.fonts.delete(browserFontCache.get(oldest).face);browserFontCache.delete(oldest);}
+      }
+    }
     if(seq!==captionFontSequence)return;
-    document.fonts.add(face);selectedFace=face;loadedCaptionFont=key;
-    status('fontStatus',name+' готов · сохранён в локальном кэше.');
-  }catch(e){if(seq!==captionFontSequence)return;status('fontStatus','Не удалось загрузить '+name+'. Проверь интернет и fonttools; экспорт покажет ошибку, а не заменит шрифт молча.');}
+    selectedFace=entry.face;selectedFontAlias=entry.alias;loadedCaptionFont=key;
+    await document.fonts.load('400 24px "'+selectedFontAlias+'"','Когда всё изменилось');
+    if(seq!==captionFontSequence)return;
+    setFontStatus(name+' · применён к предпросмотру и MP4');
+  }catch(e){
+    if(seq!==captionFontSequence||e.name==='AbortError')return;
+    loadedCaptionFont='';selectedFontAlias='';selectedFace=null;
+    setFontStatus('Шрифт '+name+' не загрузился: '+e.message+'. Показан системный шрифт.',true);
+  }
   refreshCaptionDemo();
 }
 function refreshCaptionDemo(){
@@ -848,12 +932,13 @@ function refreshCaptionDemo(){
   demo.style.bottom=(100-Number($('captionPosition').value))+'%';
   const theme=captionTheme(), fontName=$('captionFont').value;
   const fontReady=loadedCaptionFont===fontName+'|'+(theme.bold?'700':'400')&&!!fontName;
-  const family=fontReady?'FilmSelectedFont':(theme.font||'Arial');
-  demo.style.fontFamily=family+', sans-serif';
+  const family=fontReady?selectedFontAlias:(theme.font||'Arial');
+  demo.style.fontFamily='"'+family+'", sans-serif';
   demo.style.fontWeight=fontReady?'400':(theme.bold?'700':'400');
   demo.style.color=theme.color;
   demo.style.background=theme.box?'rgba(0,0,0,.78)':'transparent';
   demo.style.padding=theme.box?'5px 8px':'0';
+  demo.style.textShadow=theme.box?'none':captionStyle==='outline'?'2px 2px #111,-2px -2px #111,2px -2px #111,-2px 2px #111':'-1px -1px #111,1px 1px #111,0 2px 5px #000';
   $('fontDemo').style.fontFamily=demo.style.fontFamily;
   $('fontDemo').style.fontWeight=demo.style.fontWeight;
   $('fontDemo').style.color=theme.highlight||theme.color;
@@ -867,7 +952,7 @@ function refreshCaptionDemo(){
   live.style.background=theme.box?'rgba(0,0,0,.78)':'transparent';
   live.style.padding=theme.box?'5px 8px':'0';
   live.style.textShadow=captionStyle==='outline'?'2px 2px #111,-2px -2px #111,2px -2px #111,-2px 2px #111':theme.box?'none':'-1px -1px #111,1px 1px #111,0 2px 6px #000';
-  const base=theme.factor*Math.max(160,$('preview').clientWidth||330);
+  const base=theme.factor*($('preview').clientWidth||330);
   demo.style.fontSize=Math.max(8,Math.round(base*Number($('captionSize').value)/100))+'px';
   demo.setAttribute('aria-valuenow',$('captionPosition').value);
   const sample=['Когда,','всё','резко','изменилось.','Никто','не','ожидал','этого!'];
@@ -971,11 +1056,12 @@ document.querySelectorAll('.caption-option').forEach(button=>{
   };
 });
 $('captionFont').onchange=()=>{refreshCaptionDemo();loadSelectedCaptionFont();};
-$('captionPosition').oninput=refreshCaptionDemo;
-$('captionSize').oninput=refreshCaptionDemo;
-$('captionCase').onchange=refreshCaptionDemo;
-$('captionWords').onchange=refreshCaptionDemo;
-$('captionNoPunctuation').onchange=refreshCaptionDemo;
+function editCaption(){showEditableFrame();refreshCaptionDemo();}
+$('captionPosition').oninput=editCaption;
+$('captionSize').oninput=editCaption;
+$('captionCase').onchange=editCaption;
+$('captionWords').onchange=editCaption;
+$('captionNoPunctuation').onchange=editCaption;
 $('captionOffset').oninput=()=>{
   const v=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(v>0?'+':'')+v.toFixed(2)+' с';
@@ -1001,6 +1087,7 @@ async function loadFilmPreview(){
   }
   const payload={
     input_id:uploadedId,start,end,ratio:$('ratio').value,
+    preview_quality:'hd',
     ...blurSettings(),
     preview_position:Number($('previewPosition').value),
     face_tracking:$('face').checked,face_focus:$('faceFocus').value,
@@ -1031,13 +1118,15 @@ async function loadFilmPreview(){
     previewGraded=source;
     previewOriginal=result.before_image_data||source;
     display.src=showProcessed?previewGraded:previewOriginal;
-    if(result.width&&result.height)$('preview').style.aspectRatio=result.width+' / '+result.height;
+    if(result.width&&result.height){stillDimensions=[result.width,result.height];setPreviewGeometry(...stillDimensions);}
+    $('previewFrameMeta').textContent='Кадр: '+result.width+'×'+result.height+' · '+Number(result.at).toFixed(2)+' с';
     display.hidden=false;
     $('resultVideo').pause();
     $('resultVideo').hidden=true;
     previewLoaded=true;
     $('captionSample').hidden=!$('captions').checked;
     $('emptyPreview').hidden=true;
+    showEditableFrame();refreshCaptionDemo();
     const at=Number(result.at);
     const timeLabel=Number.isFinite(at)?'На отметке '+at.toFixed(1)+' с. ':'';
     status('previewStatus',
@@ -1068,8 +1157,9 @@ function showColorVersion(processed){
   $('afterColorBtn').classList.toggle('secondary',!processed);
   const image=$('previewImage');
   if(previewLoaded && (processed?previewGraded:previewOriginal)){
+    showEditableFrame();
     image.src=processed?previewGraded:previewOriginal;
-    image.hidden=false;
+    image.hidden=false;refreshCaptionDemo();
   }
 }
 $('beforeColorBtn').onclick=()=>showColorVersion(false);
@@ -1089,9 +1179,26 @@ $('prevFrameBtn').onclick=()=>movePreview(-5);
 $('nextFrameBtn').onclick=()=>movePreview(5);
 ['start','end'].forEach(id=>$(id).addEventListener('change',scheduleFilmPreview));
 ['face','faceFocus'].forEach(id=>$(id).addEventListener('change',scheduleFilmPreview));
-$('captions').addEventListener('change',()=>{
-  $('captionSample').hidden=!$('captions').checked||!previewLoaded;
-});
+$('captions').addEventListener('change',editCaption);
+$('editPreviewBtn').onclick=editCaption;
+$('showResultBtn').onclick=()=>{
+  const video=$('resultVideo');
+  if(!video.src)return;
+  $('previewImage').hidden=true;$('captionSample').hidden=true;$('emptyPreview').hidden=true;
+  if(resultDimensions)setPreviewGeometry(...resultDimensions);
+  video.hidden=false;
+  $('editPreviewBtn').classList.add('secondary');$('showResultBtn').classList.remove('secondary');
+};
+$('expandPreview').onclick=async()=>{
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else await $('previewStage').requestFullscreen();
+  }catch(e){status('previewStatus','Полноэкранный режим недоступен: '+e.message);}
+};
+document.addEventListener('fullscreenchange',()=>refreshCaptionDemo());
+if(typeof ResizeObserver!=='undefined'){
+  new ResizeObserver(()=>refreshCaptionDemo()).observe($('preview'));
+}
 if(uploadedId){
   status('previewStatus','Найден ранее импортированный файл. Проверяю миниатюру...');
   scheduleFilmPreview();
@@ -1392,7 +1499,9 @@ async function renderOne(payload,entry,index,total){
     const link=document.createElement('a');link.href=result.download_url+(entry.part?'?part='+encodeURIComponent(entry.part):'');link.download=entry.part?'part_'+String(entry.part).padStart(3,'0')+'.mp4':'';link.textContent='Скачать MP4';entry.node.append(link);
     $('resultVideo').src=result.video_url+'?v='+Date.now();$('resultVideo').hidden=false;
     $('captionSample').hidden=true;$('previewImage').hidden=true;$('emptyPreview').hidden=true;
-    $('preview').style.aspectRatio=result.width+' / '+result.height;
+    resultDimensions=[result.width,result.height];setPreviewGeometry(...resultDimensions);
+    $('showResultBtn').disabled=false;
+    $('editPreviewBtn').classList.add('secondary');$('showResultBtn').classList.remove('secondary');
     $('download').href=link.href;$('download').hidden=false;
     status('previewStatus',result.detail_restore?.warning||result.video2x?.warning||'Готовый MP4: '+result.width+'×'+result.height+' · '+Number(result.fps).toFixed(2)+' FPS');
     return result;
@@ -1444,7 +1553,7 @@ const panels=Array.from(document.querySelectorAll('.studio-main>section:not(.stu
 const nav=$('studioNav');
 function openPanel(index){
   panels.forEach((panel,i)=>{panel.hidden=i!==index;const tab=nav.children[i];tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;});
-  if(panels[index]?.id==='captionStudio')refreshCaptionDemo();
+  if(panels[index]?.id==='captionStudio'){showEditableFrame();refreshCaptionDemo();}
 }
 panels.forEach((panel,i)=>{
   panel.id=panel.id||'studioPanel'+i;panel.dataset.studioPanel='';panel.setAttribute('role','tabpanel');
