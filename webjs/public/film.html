@@ -659,11 +659,12 @@
           <h3>Размер и качество MP4</h3>
           <label for="exportBitrate">Битрейт видео</label>
           <select id="exportBitrate">
-            <option value="compact" selected>Компактный · 8 Мбит/с (1080)</option>
-            <option value="high">Высокое качество · 12 Мбит/с (1080)</option>
+            <option value="compact">Компактный · 8 Мбит/с (1080)</option>
+            <option value="high" selected>Высокое качество · 12 Мбит/с (1080)</option>
+            <option value="detail">Детализация · 16 Мбит/с (1080)</option>
             <option value="ultra">Ультра · 20 Мбит/с (1080)</option>
           </select>
-          <p id="exportBitrateHint" class="hint" role="status">Около 62 МБ за минуту при 1080p. Итоговый размер проверяется перед сохранением.</p>
+          <p id="exportBitrateHint" class="hint" role="status">Около 92 МБ за минуту при 1080p. Итоговый размер проверяется перед сохранением.</p>
         </div>
         <div class="fieldset" style="margin-top:16px">
           <label class="toggle"><input id="blurBackground" type="checkbox"> Размытый фон · удалять чёрные полосы исходника</label>
@@ -718,6 +719,7 @@
             <div><label for="cinemaWarmth">Теплота кожи <strong id="cinemaWarmthVal">65%</strong></label><input id="cinemaWarmth" type="range" min="0" max="100" step="1" value="65"></div>
             <div><label for="cinemaCool">Холодные тени <strong id="cinemaCoolVal">30%</strong></label><input id="cinemaCool" type="range" min="0" max="100" step="1" value="30"></div>
           </div>
+          <button type="button" id="naturalDetailPreset" style="margin-top:12px">Живая картинка · HD Detail</button>
           <button type="button" class="secondary" id="vividNeutral" style="margin-top:12px">Нейтральные цвета</button>
           <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть запускается только отдельной кнопкой AI-теста. Шум и артефакты убираются на исходном разрешении до апскейла. Защита деталей уменьшает пространственное сглаживание; это не нейросеть. Миниатюра показывает пространственную очистку, межкадровая работает только при рендере. Для отключения всех новых эффектов поставь шум, цветной шум и артефакты в 0%.</p>
           <div style="margin-top:14px;padding:14px;border:1px solid #6d4730;border-radius:12px">
@@ -784,10 +786,11 @@
         </div>
 
           <div class="grid2" style="margin-top:8px"><button id="darkSceneBtn" class="secondary" type="button">Тёмная сцена</button><button id="lightSceneBtn" class="secondary" type="button">Светлая сцена</button></div>
-          <label class="toggle" style="margin-top:8px"><input id="adaptiveHdr" type="checkbox"> Adaptive Ultra HDR · автоосветление</label>
+          <label class="toggle" style="margin-top:8px"><input id="adaptiveHdr" type="checkbox"> Adaptive Ultra HDR · экспериментальный предпросмотр</label>
+          <label class="toggle"><input id="adaptiveHdrExport" type="checkbox"> Применять экспериментальный HDR к MP4</label>
           <label for="adaptiveHdrStrength">Сила адаптации <strong id="adaptiveHdrStrengthVal">75%</strong></label>
           <input id="adaptiveHdrStrength" type="range" min="0" max="100" value="75" step="1">
-          <p id="adaptivePreviewInfo" class="hint" role="status">При выключении сохраняется прежняя обработка. Тёмный и светлый кадры выбираются из текущего отрезка.</p>
+          <p id="adaptivePreviewInfo" class="hint" role="status">Для обычного MP4 оставь экспериментальный HDR выключенным. При включении только предпросмотра кадр отличается от экспорта.</p>
         </div>
         <div id="preview" class="preview">
           <span id="emptyPreview" class="muted" style="text-align:center;padding:20px">Импортируй серию и нажми «Показать миниатюру»</span>
@@ -1066,7 +1069,7 @@ function setPreviewGeometry(w,h){
   frame.style.setProperty('--preview-ratio',String(w/h));
 }
 function refreshExportBitrate(){
-  const target=({compact:8,high:12,ultra:20}[$('exportBitrate').value]||8)*(Number($('size').value)/1080)**2;
+  const target=({compact:8,high:12,detail:16,ultra:20}[$('exportBitrate').value]||12)*(Number($('size').value)/1080)**2;
   const perMinute=Math.round((target+.256)*60/8);
   $('exportBitrateHint').textContent='Целевой битрейт '+target.toFixed(1)+' Мбит/с · около '+perMinute+' МБ за минуту (со звуком). Реальный размер зависит от сцены. FPS и разрешение не меняются.';
 }
@@ -1096,7 +1099,7 @@ function refreshVivid(){
 function resetVivid(neutral=false){
   $('vividEnabled').checked=true;
   $('cinematicEnabled').checked=false;
-  $('adaptiveHdr').checked=false;
+  $('adaptiveHdr').checked=false;$('adaptiveHdrExport').checked=false;
   for(const [id,spec] of Object.entries(vividControls)){
     $(id).value=neutral?(['vividGamma','vividContrast','vividSaturation'].includes(id)?100:0):spec[3];
   }
@@ -1149,15 +1152,17 @@ function imageSettings(){
   const current=baseImageSettings();
   return {...current,cinematic_enabled:current.vivid_enabled&&$('cinematicEnabled').checked,
     cinematic_values:Object.fromEntries(Object.entries(cinemaControls).map(([key,id])=>[key,Number($('cinema'+id).value)])),
-    adaptive_ultra_hdr:current.vivid_enabled&&$('adaptiveHdr').checked,
+    adaptive_ultra_hdr:current.vivid_enabled&&$('adaptiveHdr').checked&&$('adaptiveHdrExport').checked,
+    adaptive_hdr_export:$('adaptiveHdrExport').checked,
     adaptive_hdr_strength:Number($('adaptiveHdrStrength').value)
   };
 }
-function previewImageSettings(){return imageSettings();}
+function previewImageSettings(){return {...imageSettings(),adaptive_ultra_hdr:$('vividEnabled').checked&&$('adaptiveHdr').checked};}
 function refreshCinematic(){
   const enabled=$('vividEnabled').checked;
   $('cinematicEnabled').disabled=!enabled;
   $('adaptiveHdr').disabled=!enabled;
+  $('adaptiveHdrExport').disabled=!enabled||!$('adaptiveHdr').checked;
   $('adaptiveHdrStrength').disabled=!enabled||!$('adaptiveHdr').checked;
   $('adaptiveHdrStrengthVal').textContent=$('adaptiveHdrStrength').value+'%';
   for(const id of Object.values(cinemaControls)){
@@ -1167,6 +1172,7 @@ function refreshCinematic(){
 }
 $('cinematicEnabled').onchange=updateVividPreview;
 $('adaptiveHdr').onchange=updateVividPreview;
+$('adaptiveHdrExport').onchange=updateVividPreview;
 $('adaptiveHdrStrength').oninput=()=>{refreshCinematic();scheduleFilmPreview();};
 $('adaptiveHdrStrength').onchange=updateVividPreview;
 for(const id of Object.values(cinemaControls)){
@@ -1181,6 +1187,18 @@ $('cinemaPreset').onclick=()=>{
   for(const [id,value] of Object.entries(values))$(id).value=String(value);
   for(const [id,value] of Object.entries(cinemaDefaults))$('cinema'+id).value=String(value);
   $('faceBeautyEnabled').checked=true;$('faceSmooth').value='35';$('faceTone').value='25';
+  refreshFaceBeauty();updateVividPreview();
+};
+$('naturalDetailPreset').onclick=()=>{
+  const values={vividBrightness:8,vividContrast:116,vividSaturation:115,vividGamma:113,
+    vividSkin:6,vividShadows:18,vividHighlights:7,vividTemperature:0,vividTint:0,
+    vividClarity:55,vividSharp:65,vividDenoise:0,vividChromaNoise:0,vividDeblock:0,vividProtect:95};
+  $('vividEnabled').checked=true;$('cinematicEnabled').checked=true;
+  $('adaptiveHdr').checked=false;$('adaptiveHdrExport').checked=false;
+  for(const [id,value] of Object.entries(values))$(id).value=String(value);
+  for(const [id,value] of Object.entries({Hdr:25,Exposure:0,Warmth:40,Cool:15}))$('cinema'+id).value=String(value);
+  $('faceBeautyEnabled').checked=false;$('faceSmooth').value='25';$('faceTone').value='15';
+  $('exportBitrate').value='high';refreshExportBitrate();
   refreshFaceBeauty();updateVividPreview();
 };
 refreshCinematic();
@@ -2239,7 +2257,7 @@ const fullPresetFields=[
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionCensor','captionSize',
   'captionCase','captionPosition','captionOffset',...titleFields,
-  'previewPosition','video2xEnabled','video2xModel','vividEnabled','cinematicEnabled','adaptiveHdr','adaptiveHdrStrength',...Object.values(cinemaControls).map(id=>'cinema'+id),'faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
+  'previewPosition','video2xEnabled','video2xModel','vividEnabled','cinematicEnabled','adaptiveHdr','adaptiveHdrExport','adaptiveHdrStrength',...Object.values(cinemaControls).map(id=>'cinema'+id),'faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
 ];
 function readFullPresets(){
   try{
@@ -2279,8 +2297,8 @@ function restoreFullPreset(settings){
   for(const [id,value] of Object.entries(cinemaDefaults))$('cinema'+id).value=String(value);
   $('faceBeautyEnabled').checked=false;$('faceSmooth').value='100';$('faceTone').value='60';
   $('captionCensor').checked=true;
-  $('exportBitrate').value='compact';
-  $('adaptiveHdr').checked=false;$('adaptiveHdrStrength').value='75';
+  $('exportBitrate').value='high';
+  $('adaptiveHdr').checked=false;$('adaptiveHdrExport').checked=false;$('adaptiveHdrStrength').value='75';
   for(const id of titleFields){const el=$(id);if(el.type==='checkbox')el.checked=el.defaultChecked;else if(el.tagName==='SELECT')el.selectedIndex=0;else el.value=el.defaultValue;}
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
