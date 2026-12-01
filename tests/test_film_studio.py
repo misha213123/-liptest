@@ -974,6 +974,23 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr[:1100])
 
+    def test_aniflow_scaling_defaults_and_catalog(self):
+        from film_aniflow import MODES, scaling_filter, gpu_command
+        from film_luts import CATALOG
+        from unittest.mock import patch
+        from pathlib import Path
+        self.assertEqual(len(MODES),11)
+        self.assertEqual(len([v for v in CATALOG.values() if v["pack"]=="aniflow"]),14)
+        self.assertEqual(scaling_filter({},1080,1920),"scale=1080:1920:flags=lanczos")
+        with patch("film_aniflow.shader_chain",return_value=Path("example.glsl")):
+            graph=scaling_filter({"aniflow_mode":"fsrcnn_fast","aniflow_deband":True},1080,1920)
+        self.assertIn("libplacebo=w=1080:h=1920",graph)
+        self.assertIn("custom_shader_path=",graph)
+        self.assertIn("deband=true",graph)
+        args=gpu_command(["ffmpeg","-vf",graph])
+        self.assertIn("vulkan=filmvk:NVIDIA",args)
+        self.assertEqual(gpu_command(args),args)
+
     def test_lut_catalog_mix_and_cas(self):
         from film_luts import CATALOG, mixed_cube
         from film_filters import clean_hd_filters

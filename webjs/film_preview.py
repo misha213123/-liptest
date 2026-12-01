@@ -16,6 +16,7 @@ from film_render import (
 )
 from core.streamer_export import ASPECT_PRESETS
 from film_filters import color_filters, clean_hd_filters, adapt_grade
+from film_aniflow import scaling_filter, preflight as aniflow_preflight
 from film_beauty import process_preview_image
 from film_ai_detail import restore_preview_frame, ai_source_dimensions
 
@@ -91,11 +92,16 @@ def render_preview(job: dict, output: Path) -> dict:
     if neural_preview:
         w, h = ai_source_dimensions(crop_w, crop_h)
     base_filters = [f"crop={crop_w}:{crop_h}:{x}:{y}", f"scale={w}:{h}:flags=lanczos"]
+    scale_graph = scaling_filter(job,w,h)
+    if scale_graph.startswith("libplacebo="):
+        if neural_preview:
+            raise ValueError("Выбери Aniflow или нейросетевой предпросмотр.")
+        aniflow_preflight(FFMPEG,scale_graph)
     if job.get("clean_hd") is True:
         clean_pre, clean_post = clean_hd_filters(job)
-        enhanced_filters = [base_filters[0], *clean_pre, base_filters[1], *clean_post]
+        enhanced_filters = [base_filters[0], *clean_pre, scale_graph, *clean_post]
     else:
-        enhanced_filters = base_filters + color_filters(job, preview=True)
+        enhanced_filters = [base_filters[0], scale_graph, *color_filters(job, preview=True)]
     output.parent.mkdir(parents=True, exist_ok=True)
     before = output.with_name(output.stem + "_before.jpg")
     for filename, filters in ((before, base_filters), (output, enhanced_filters)):

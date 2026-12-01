@@ -40,6 +40,7 @@ from film_openai_max import transcribe_max
 from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
 from film_filters import color_filters, clean_hd_filters, adapt_grade
+from film_aniflow import scaling_filter, preflight as aniflow_preflight, gpu_command, uses_aniflow
 from film_beauty import (
     settings as beauty_settings, active as beauty_active,
     preflight as beauty_preflight, process_clip as beauty_process_clip,
@@ -62,6 +63,7 @@ def progress(message: str, percent: int):
 
 
 def run(command, timeout=7200):
+    command = gpu_command(command)
     p = subprocess.run(
         command, capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=timeout, creationflags=FLAGS,
@@ -73,6 +75,7 @@ def run(command, timeout=7200):
 
 def encode_with_progress(command: list[str], duration: float, timeout: int = 10800, progress_start: int = 62, progress_span: int = 36):
     """Keep the UI updated during long 4K/optical-flow encodes."""
+    command = gpu_command(command)
     command = command[:1] + ["-progress", "pipe:1", "-nostats"] + command[1:]
     process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -208,6 +211,19 @@ def encode_accelerated(command, duration, *, turbo=True, **kwargs):
         return encode_with_progress(cpu, duration, **kwargs)
     gpu = list(command)
     gpu[0] = _NVENC_BINARY or FFMPEG
+    if uses_aniflow(gpu) and gpu[0] != command[0]:
+        # A driver-compatible encoder binary may not include libplacebo.
+        # Probe the exact alternate binary before trying a full GPU encode.
+        try:
+            graph = next(arg for arg in gpu if "libplacebo=" in arg)
+            import re
+            match = re.search(r"libplacebo=[^,;]+", graph)
+            if not match:
+                raise RuntimeError("Aniflow graph unavailable")
+            aniflow_preflight(gpu[0], match.group(0))
+        except Exception as exc:
+            print("[gpu] Compatible NVENC build cannot run Aniflow; use original FFmpeg with CPU encoding.", flush=True)
+            return encode_with_progress(cpu, duration, **kwargs)
     crf = gpu[gpu.index("-crf")+1] if "-crf" in gpu else "16"
     for flag in ("-c:v", "-preset", "-crf", "-threads:v", "-x264-params"):
         if flag in gpu:
@@ -846,10 +862,14 @@ def render(job: dict) -> dict:
             f"cropped resolution {cw}x{ch}.",
             flush=True,
         )
-    vf += [
-        f"scale={render_w}:{render_h}:flags=lanczos",
-        "setsar=1",
-    ]
+    if (ai_enabled or detail_requested) and (job.get("aniflow_mode","off")!="off" or job.get("aniflow_deband") is True):
+        raise ValueError("Выбери Aniflow или отдельный нейросетевой апскейл, не оба одновременно.")
+    scale_graph = scaling_filter(job, render_w, render_h)
+    if scale_graph.startswith("libplacebo="):
+        progress("Проверяю Aniflow / Vulkan на NVIDIA", 24)
+        aniflow_preflight(FFMPEG, scale_graph)
+        print("[aniflow] "+str(job.get("aniflow_mode","off"))+" at "+str(render_w)+"x"+str(render_h),flush=True)
+    vf += [scale_graph, "setsar=1"]
     vf.extend(clean_post if clean_hd else color_filters(job, ai_enabled=ai_enabled))
     if fps_choice != "source" and rife_multiplier == 1 and not optical and not detail_requested:
         vf.append(f"fps={int(fps)}")
