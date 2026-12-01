@@ -808,13 +808,13 @@ def optical_motion_filter(source_fps: float, requested_fps: float, enabled: bool
 
 
 def turbo_rife_multiplier(source_fps: float, requested_fps: float) -> int:
-    """Only use RIFE when its native output rate matches delivery."""
+    """Choose the smallest supported GPU rate at or above delivery FPS."""
     if not math.isfinite(source_fps) or not math.isfinite(requested_fps):
         return 1
     if source_fps <= 0 or requested_fps <= source_fps + 0.5:
         return 1
-    for multiplier in (2, 4):
-        if abs(source_fps * multiplier - requested_fps) <= 0.5:
+    for multiplier in (2, 3, 4):
+        if source_fps * multiplier >= requested_fps - 0.5:
             return multiplier
     return 1
 
@@ -1112,7 +1112,7 @@ def render(job: dict) -> dict:
             gpu_success = False
             multiplier = turbo_rife_multiplier(metadata["fps"], fps) if turbo else 1
             if turbo and multiplier == 1:
-                print("[motion] Direct CPU interpolation to exact delivery FPS; skipping nonmatching RIFE rate.",flush=True)
+                print("[motion] Direct CPU interpolation: source FPS outside supported RIFE multipliers.",flush=True)
             if multiplier > 1:
                 gpu_stage_started = False
                 try:
@@ -1128,16 +1128,34 @@ def render(job: dict) -> dict:
                     gpu_stage_started = True
                     encode_resilient(gpu_prep, duration, progress_start=62, progress_span=4,
                                      stage="Подготовка кадров для RIFE")
-                    ui_phase("motion", "Интерполяция движения RIFE", "GPU · Vulkan")
+                    native_info = probe(gpu_input)
+                    # Smoke test the exact crop/codec/rate on this GPU before
+                    # investing minutes in the entire clip. Keep short clips
+                    # single-pass, and don't test with a different resolution.
+                    if duration > 12:
+                        ui_phase("motion_test", "Проверка RIFE на 3 секундах", "GPU · Vulkan")
+                        sample = gpu_folder / "sample.mkv"
+                        run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+                             "-i", str(gpu_input), "-t", "3", "-map", "0:v:0",
+                             "-an", "-c:v", "copy", str(sample)],timeout=30)
+                        sample_result = run_video2x(
+                            sample, gpu_folder / "sample_result", "off", multiplier,
+                            cw, ch, timeout_seconds=60, ffprobe=FFPROBE, verify_output=True)
+                        sample_info=probe(sample_result)
+                        if (sample_info["width"],sample_info["height"]) != (native_info["width"],native_info["height"]):
+                            raise RuntimeError("RIFE: тест изменил размер исходного кадра.")
+                        if sample_info["fps"] < fps-.5:
+                            raise RuntimeError("RIFE: тест не достиг требуемого FPS.")
+                    ui_phase("motion", f"Интерполяция RIFE {multiplier}× → {int(fps)} FPS", "GPU · Vulkan")
                     candidate = run_video2x(
                         gpu_input, gpu_folder, "off", multiplier, cw, ch,
                         report=lambda message, pct: progress(message, min(78, max(66, int(pct)))),
-                        ffprobe=FFPROBE,
+                        ffprobe=FFPROBE, verify_output=True,
                     )
                     info = probe(candidate)
-                    if ((info["width"], info["height"]) != (cw, ch)
+                    if ((info["width"], info["height"]) != (native_info["width"], native_info["height"])
                             or info["fps"] < fps - 0.5
-                            or abs(info["duration"] - duration) > max(0.5, 4 / metadata["fps"])):
+                            or abs(info["duration"] - native_info["duration"]) > max(0.5, 4 / metadata["fps"])):
                         raise RuntimeError(f"RIFE: {info['width']}x{info['height']}, {info['fps']:.3f} FPS, {info['duration']:.3f}s; expected {cw}x{ch}, {fps} FPS, {duration:.3f}s.")
                     motion_result = candidate
                     gpu_success = True
