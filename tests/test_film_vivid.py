@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"webjs"))
 from film_vivid import validate,grade_rgb,skin_weight,cube,vivid_filters,cinematic_values,cinematic_job
 
@@ -28,6 +29,24 @@ class VividTests(unittest.TestCase):
         self.assertEqual(grade_rgb((1,1,1),c),(1,1,1))
         self.assertEqual(cinematic_values({"cinematic_values":{"hdr":200}})["hdr"],100)
         self.assertEqual(cinematic_job({},None,0,1),{})
+
+    def test_cinematic_keeps_manual_settings(self):
+        manual=validate({"clarity":73,"sharpness":91,"denoise":12,"gamma":103,
+                         "brightness":1,"contrast":125,"shadows":0})
+        job={"vivid_enabled":True,"cinematic_enabled":True,
+             "cinematic_values":{"exposure":0},"vivid_values":manual}
+        with patch.dict(sys.modules,{"cv2":None}):
+            resolved=cinematic_job(job,None,0,1)
+        self.assertEqual(resolved["vivid_values"],manual)
+        self.assertEqual(job["vivid_values"],manual)
+
+    def test_cinematic_hdr_keeps_black(self):
+        g=validate({"brightness":0,"contrast":100,"saturation":100,"gamma":100,
+                    "skin":0,"shadows":0,"highlights":0,"temperature":0,"tint":0})
+        c={**g,"cinema_hdr":100}
+        self.assertEqual(grade_rgb((0,0,0),c),(0,0,0))
+        self.assertLess(grade_rgb((.2,.2,.2),c)[0],.2)
+        self.assertGreater(grade_rgb((.7,.7,.7),c)[0],.7)
 
     def test_cube(self):
         self.assertEqual(len(cube(validate({}),2).splitlines()),12)
