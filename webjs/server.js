@@ -370,9 +370,10 @@ function sendFile(req, res, fp, download, downloadName) {
   const range = req.headers.range;
   const base = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
   // inline wajib biar browser (terutama in-app/Telegram) MEMUTAR, bukan mendownload
-  base['Content-Disposition'] = download
-    ? `attachment; filename="${(downloadName || path.basename(fp)).replace(/"/g, '')}"`
-    : `inline; filename="${path.basename(fp).replace(/"/g, '')}"`;
+  const originalName = downloadName || path.basename(fp);
+  const asciiName=originalName.replace(/[^\x20-\x7e]|["\\;]/g,'_') || 'video.mp4';
+  const encodedName=encodeURIComponent(originalName).replace(/['()*]/g,ch=>'%'+ch.charCodeAt(0).toString(16).toUpperCase());
+  base['Content-Disposition']=(download?'attachment':'inline')+'; filename="'+asciiName+'"; filename*=UTF-8'+"''"+encodedName;
   if (range) {
     const m = range.match(/bytes=(\d*)-(\d*)/);
     let start = m[1] ? parseInt(m[1]) : 0;
@@ -518,9 +519,26 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (p === '/logout') { res.writeHead(302, { Location: '/', 'Set-Cookie': `${COOKIE_NAME}=; Path=/; Max-Age=0` }); return res.end(); }
+    // Flat published film files: only a single sanitized filename.
+    if (p === '/api/film/exports/open' && req.method === 'POST') {
+      if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== 'http://'+req.headers.host) || req.headers['sec-fetch-site']==='cross-site') return json(res,403,{error:'Только локальный доступ.'});
+      const dir=path.join(ROOT,'output','film_exports');
+      fs.mkdirSync(dir,{recursive:true});
+      if(!isWin)return json(res,400,{error:'Папка: '+dir});
+      const child=spawn('explorer.exe',[dir],{detached:true,stdio:'ignore',windowsHide:true});
+      child.once('error',()=>json(res,500,{error:'Не удалось открыть папку.'}));
+      child.once('spawn',()=>{child.unref();json(res,200,{ok:true});});
+      return;
+    }
+    const published=p.match(/^\/film-exports\/(video|download)\/([^/]+)$/);
+    if(published && req.method==='GET'){
+      const name=decodeURIComponent(published[2]);
+      if(!name.endsWith('.mp4')||name!==path.basename(name)||/[\\/\x00-\x1f]/.test(name))return json(res,400,{error:'Неверное имя.'});
+      return sendFile(req,res,path.join(ROOT,'output','film_exports',name),published[1]==='download',name);
+    }
     // --- public routes: video stream & download (tanpa auth) ---
     const mVidPub = p.match(/^\/(video|download)\/([^/]+)\/(.+)$/);
-    if (mVidPub) {
+    if (mVidPub && !/^\/(video|download)\/film\/[a-f0-9]{12}\/(final|film_prepared)\.mp4$/.test(p)) {
       const parts = mVidPub[3].split('/').map(safe);
       if (parts.length !== 2) return json(res, 400, { error: 'bad path' });
       const fp = resolveClipFile(safe(mVidPub[2]), parts[0], parts[1]);
@@ -2034,6 +2052,10 @@ except Exception as e:
           if (result && result.ok) {
             result.video_url = '/video/film/' + encodeURIComponent(result.id) + '/final.mp4';
             result.download_url = '/download/film/' + encodeURIComponent(result.id) + '/final.mp4';
+            if(result.export_name && path.basename(result.export_name)===result.export_name){
+              result.video_url='/film-exports/video/'+encodeURIComponent(result.export_name);
+              result.download_url='/film-exports/download/'+encodeURIComponent(result.export_name);
+            }
           }
         }
       } catch {}

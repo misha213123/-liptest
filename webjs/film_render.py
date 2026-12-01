@@ -619,6 +619,7 @@ def _make_subtitles(
     caption_size_percent: int = 100,
     caption_case: str = "source",
     caption_font: str = "",
+    censor_profanity: bool = False,
 ):
     style, position = validate_caption_style(style, position)
     font_family = ""
@@ -666,7 +667,7 @@ def _make_subtitles(
     count = save_ass(
         segments, ass, w, h, style, position, offset,
         words_per_caption, remove_punctuation,
-        caption_size_percent, caption_case, font_family,
+        caption_size_percent, caption_case, font_family, censor_profanity,
     )
     progress(
         f"Субтитры готовы: {count} фрагментов · шаблон {style} · "
@@ -903,6 +904,7 @@ def render(job: dict) -> dict:
             int(job.get("caption_size_percent", 100)),
             str(job.get("caption_case") or "lower"),
             str(job.get("caption_font") or ""),
+            job.get("caption_censor", True) is True,
         )
     compose_inline = blur_enabled and not ai_enabled and not detail_requested
     if compose_inline and (render_w, render_h) != (canvas_w, canvas_h):
@@ -1149,9 +1151,14 @@ def render(job: dict) -> dict:
             ], duration, turbo=turbo, progress_start=98, progress_span=1)
             canvas_output.replace(dest)
             finished = probe(dest)
+    from film_exports import publish_final
+    export_name = publish_final(dest, OUT / "film_exports", job, start, end)
+    (out / "export_name.txt").write_text(export_name, encoding="utf-8")
+    print("[export] " + str(OUT / "film_exports" / export_name), flush=True)
     progress("Клип готов", 100)
     return {
         "ok": True, "id": job_id, "file": "final.mp4",
+        "export_name": export_name,
         "width": finished["width"], "height": finished["height"],
         "fps": finished["fps"],
         "source_resolution": str(iw) + "x" + str(ih),

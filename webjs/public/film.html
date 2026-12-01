@@ -114,7 +114,11 @@
     @keyframes studio-enter{from{opacity:.6;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
     .columns>aside:not(.studio-sidebar){position:sticky;top:88px;max-height:calc(100vh - 105px);overflow:auto;scrollbar-width:thin}
     .preview{max-width:100%;width:min(100%,290px);max-height:46vh;border-color:#98613d;box-shadow:0 0 22px #fb83231c}
-    .studio-actions{position:sticky;bottom:0;z-index:4;padding:12px;background:#1f191fee;backdrop-filter:blur(12px);margin-bottom:0}
+    .studio-actions{position:static;padding:14px;background:#1f191f;margin-bottom:0}
+    .studio-sidebar #queueSummary{margin-top:10px;font-size:12px;line-height:1.5;color:#ffca9b;overflow-wrap:anywhere}
+    .studio-actions #renderQueue{max-height:42vh;overflow:auto;scrollbar-width:thin}
+    .studio-actions .render-details{margin-top:10px}
+    .studio-actions .render-details summary{cursor:pointer;color:#ffc18a;padding:6px 0}
     .studio-actions .action-row,.batch-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
     .studio-actions #renderBtn,.studio-actions #cancelFilmBtn{width:auto!important;margin:0!important;padding:12px!important;font-size:13px!important}
     .studio-actions #renderLog{max-height:150px}
@@ -203,7 +207,7 @@
 </header>
 <div class="wrap">
   <div class="columns">
-    <nav class="card studio-sidebar" aria-label="Разделы Film Studio"><h2>Рабочее пространство</h2><div class="studio-nav" id="studioNav" role="tablist"></div></nav>
+    <nav class="card studio-sidebar" aria-label="Разделы Film Studio"><h2>Рабочее пространство</h2><div class="studio-nav" id="studioNav" role="tablist"></div><div id="queueSummary" role="status">Рендер: нет задач</div></nav>
     <main class="studio-main">
       <section class="card">
         <h2>1. Источник видео</h2>
@@ -470,6 +474,8 @@
             </label>
           </div>
         </div>
+        <label class="toggle" style="margin-top:10px"><input id="captionCensor" type="checkbox" checked> Частично скрывать мат (*#)</label>
+        <p class="hint">Например: б*я, с*#а, п*#*ец. Обычные слова и таймкоды остаются без изменений.</p>
         <p class="hint">Максимум слов на одном экране. При длинной паузе группа заканчивается раньше; исходные таймкоды слов сохраняются.</p>
         <div class="grid2" style="margin-top:14px">
           <div>
@@ -588,7 +594,12 @@
           <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть в миниатюре не запускается. Резкость и микроконтраст по умолчанию мягкие, чтобы не перешарпить AI-детали.</p>
         </div>
       </section>
-      <section class="card studio-actions" aria-label="Рендер и очередь">
+      <section class="card studio-actions" aria-label="Рендер и очередь" id="renderStudio">
+        <h2>Рендер и готовые ролики</h2>
+        <label for="exportTitle">Название ручного клипа (необязательно)</label>
+        <input id="exportTitle" maxlength="90" placeholder="Например, Смешной момент">
+        <p class="hint">Готовые ролики: <strong>output/film_exports</strong>. При пакетном рендере используются названия моментов.</p>
+        <button id="openExportFolder" class="secondary" type="button" style="margin:8px 0">Открыть папку готовых роликов</button>
         <div class="action-row"><button id="renderBtn" type="button">Рендер одного</button>
         <button id="renderSelectedBtn" type="button" disabled>Рендер выбранных (0)</button>
         <button id="renderAllBtn" type="button" disabled>Рендер всех частей</button>
@@ -599,7 +610,7 @@
         <p class="hint">Очередь рендерится последовательно. Не закрывай вкладку; остановка прекращает текущий и последующие клипы.</p>
         <div id="renderStatus" class="status muted" role="status"></div>
         <progress id="renderProgress" max="100" value="0" hidden></progress>
-        <pre id="renderLog" hidden></pre>
+        <details class="render-details"><summary>Журнал рендера</summary><pre id="renderLog" hidden></pre></details>
       </section>
     </main>
 
@@ -1035,7 +1046,7 @@ function refreshCaptionDemo(){
   const base=theme.factor*($('preview').clientWidth||330);
   demo.style.fontSize=Math.max(8,Math.round(base*Number($('captionSize').value)/100))+'px';
   demo.setAttribute('aria-valuenow',$('captionPosition').value);
-  const sample=['Когда,','всё','резко','изменилось.','Никто','не','ожидал','этого!'];
+  const sample=$('captionCensor').checked?['Вот,','бл*#ь,','это','поворот.','Никто','не','ожидал','этого!']:['Вот,','блять,','это','поворот.','Никто','не','ожидал','этого!'];
   const count=Number($('captionWords').value)||3;
   const chosen=sample.slice(0,count).map(text=>{
     let result=$('captionNoPunctuation').checked
@@ -1142,6 +1153,7 @@ $('captionSize').oninput=editCaption;
 $('captionCase').onchange=editCaption;
 $('captionWords').onchange=editCaption;
 $('captionNoPunctuation').onchange=editCaption;
+$('captionCensor').onchange=editCaption;
 $('captionOffset').oninput=()=>{
   const v=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(v>0?'+':'')+v.toFixed(2)+' с';
@@ -1550,6 +1562,7 @@ function buildRenderPayload(start,end){
     caption_offset:Number($('captionOffset').value),
     caption_words:Number($('captionWords').value),
     caption_no_punctuation:$('captionNoPunctuation').checked,
+    caption_censor:$('captionCensor').checked,
     caption_size_percent:Number($('captionSize').value),
     caption_case:$('captionCase').value
   };
@@ -1566,6 +1579,12 @@ function updateRenderClock(entry,index,total,ms,finished=false){
   $('renderElapsed').hidden=false;
   $('renderElapsedLabel').textContent=(finished?'Затрачено на клип ':'Время рендера клипа ')+index+'/'+total;
   $('renderElapsedValue').textContent=time;
+}
+function setLatestResult(result){
+  $('resultVideo').src=result.video_url+'?v='+Date.now();
+  resultDimensions=[result.width,result.height];
+  $('showResultBtn').disabled=false;
+  $('download').href=result.download_url;$('download').download=result.export_name||'final.mp4';$('download').hidden=false;
 }
 async function renderOne(payload,entry,index,total){
   busy=true;preparedPreviewShown=false;
@@ -1588,19 +1607,18 @@ async function renderOne(payload,entry,index,total){
     entry.progress.value=pct;
     entry.status.textContent='Рендер '+Math.round(pct)+'%';
     status('renderStatus','Клип '+index+'/'+total+' · '+Math.round(pct)+'%');
+    $('queueSummary').textContent='Рендер '+index+'/'+total+' · '+Math.round(pct)+'%';
     if(state.running)continue;
     if(!state.result||!state.result.ok)throw new Error(state.result?.error||'Рендер завершился с ошибкой');
     const result=state.result;
     if(result.id!==j.id)throw new Error('Получен результат другой задачи.');
     entry.progress.value=100;entry.status.textContent='Готово';
-    const link=document.createElement('a');link.href=result.download_url+(entry.part?'?part='+encodeURIComponent(entry.part):'');link.download=entry.part?'part_'+String(entry.part).padStart(3,'0')+'.mp4':'';link.textContent='Скачать MP4';entry.node.append(link);
-    $('resultVideo').src=result.video_url+'?v='+Date.now();$('resultVideo').hidden=false;
-    $('captionSample').hidden=true;$('previewImage').hidden=true;$('emptyPreview').hidden=true;
-    resultDimensions=[result.width,result.height];setPreviewGeometry(...resultDimensions);
-    $('showResultBtn').disabled=false;
-    $('editPreviewBtn').classList.add('secondary');$('showResultBtn').classList.remove('secondary');
-    $('download').href=link.href;$('download').hidden=false;
-    status('previewStatus',result.detail_restore?.warning||result.video2x?.warning||'Готовый MP4: '+result.width+'×'+result.height+' · '+Number(result.fps).toFixed(2)+' FPS');
+    const link=document.createElement('a');link.href=result.download_url;link.download=result.export_name||'final.mp4';link.textContent=result.export_name||'Скачать MP4';entry.node.append(link);
+    const watch=document.createElement('button');watch.type='button';watch.className='secondary';watch.textContent='Смотреть';
+    watch.onclick=()=>{setLatestResult(result);$('showResultBtn').click();};entry.node.append(watch);
+    setLatestResult(result);
+    // Never switch the editing preview while the user is in another panel.
+    if(!$('renderStudio').hidden)$('showResultBtn').click();
     return result;
   }
 }
@@ -1609,9 +1627,15 @@ async function runRenderQueue(items){
   if(!uploadedId&&!catalog)return status('renderStatus','Сначала загрузи исходник.');
   if(items.some(h=>!Number.isFinite(h.start)||!Number.isFinite(h.end)||h.end-h.start<1||h.end-h.start>300))return status('renderStatus','Неверные таймкоды: от 1 секунды до 5 минут.');
   // Snapshot all render settings and the source before starting the queue.
-  const jobs=items.map(h=>({h,payload:buildRenderPayload(h.start,h.end)}));
+  const jobs=items.map((h,index)=>({h,payload:{
+    ...buildRenderPayload(h.start,h.end),
+    export_title:h.title||$('exportTitle').value.trim()||'',
+    export_source:catalog&&catalog.title?String(catalog.title):'',
+    export_part:Number(h.part)|| (items.length>1?index+1:0)
+  }}));
   if(jobs.length>1&&jobs[0].payload.captions&&jobs[0].payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить пакетный рендер?'))return;
   queueRunning=true;queueCancelled=false;busy=true;
+  openPanel(panels.indexOf($('renderStudio')));
   $('renderBtn').disabled=true;updateBatchButtons();
   $('findHighlightsBtn').disabled=true;
   $('renderQueue').replaceChildren();$('download').hidden=true;$('renderElapsed').hidden=true;
@@ -1642,9 +1666,16 @@ async function runRenderQueue(items){
     $('renderBtn').disabled=false;$('cancelFilmBtn').disabled=true;$('findHighlightsBtn').disabled=highlightSearching;
     $('renderProgress').value=(completed+failed)*100/jobs.length;
     status('renderStatus',(queueCancelled?'Очередь остановлена. ':'Очередь завершена. ')+'Готово '+completed+' из '+jobs.length+'; ошибок '+failed+'.');
+    $('queueSummary').textContent='Готово '+completed+'/'+jobs.length+' · ошибок '+failed;
     updateBatchButtons();
   }
 }
+$('openExportFolder').onclick=async()=>{
+  try{
+    const response=await fetch('/api/film/exports/open',{method:'POST'});
+    const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error||'Не удалось открыть папку');
+  }catch(err){status('renderStatus',err.message)}
+};
 $('renderBtn').onclick=()=>runRenderQueue([{start:timestamp($('start').value),end:timestamp($('end').value)}]);
 $('video2xTest').onclick=()=>{
   const start=timestamp($('start').value),end=timestamp($('end').value);
@@ -1654,8 +1685,8 @@ $('video2xTest').onclick=()=>{
 };
 $('renderSelectedBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)))};
 $('renderAllBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.slice())};
-const panelNames=['Источник видео','ИИ-анализ и моменты','Кадрирование','Субтитры · 39 / 23','Качество и экспорт'];
-const panels=Array.from(document.querySelectorAll('.studio-main>section:not(.studio-actions)'));
+const panelNames=['Источник видео','ИИ-анализ и моменты','Кадрирование','Субтитры · 39 / 23','Качество и экспорт','Рендер и готовые ролики'];
+const panels=Array.from(document.querySelectorAll('.studio-main>section'));
 const nav=$('studioNav');
 function openPanel(index){
   panels.forEach((panel,i)=>{panel.hidden=i!==index;const tab=nav.children[i];tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;});
@@ -1675,7 +1706,7 @@ const fullPresetStorageKey='filmStudioVisualPresetsV1';
 const fullPresetFields=[
   'ratio','size','fps','renderSpeed','face','faceFocus',
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
-  'captions','captionFont','captionWords','captionNoPunctuation','captionSize',
+  'captions','captionFont','captionWords','captionNoPunctuation','captionCensor','captionSize',
   'captionCase','captionPosition','captionOffset',
   'previewPosition','video2xEnabled','video2xModel','vividEnabled',...Object.keys(vividControls)
 ];
@@ -1714,6 +1745,7 @@ function restoreFullPreset(settings){
   // a saved AI choice must never enable a costly model automatically.
   $('video2xEnabled').checked=['realesrgan-plus','realesr-animevideov3'].includes(settings.controls.video2xModel);
   resetVivid();$('vividEnabled').checked=false;
+  $('captionCensor').checked=true;
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
     if(el.type==='checkbox'){

@@ -7,6 +7,7 @@ until speech recognition produces the real timed words.
 from __future__ import annotations
 
 import math
+import re
 import unicodedata
 from pathlib import Path
 
@@ -116,7 +117,37 @@ def caption_words_count(value: int) -> int:
     return count
 
 
-def caption_text(value: str, remove_punctuation: bool = False) -> str:
+# Match whole Russian words by explicit obscene roots, not arbitrary
+# substrings: "страхуй", "хлеб", "рубля", "употреблять" must stay intact.
+_OBSCENE = re.compile(
+    r"(?:(?:бля(?:д[ьи]|дск|дств|т[ьи]|ха|ть)?|бляд[а-яё]*|блять)"
+    r"|(?:(?:на|по|за|до|про|пере|вы|с|от|под|при|раз|об|о|ни|не|у|в)?"
+    r"ху(?:й|я|е|ё|и|ю|л[ие]|йн)[а-яё]*)"
+    r"|(?:(?:на|по|за|до|про|пере|вы|с|от|под|при|раз|об|о|у|в|не)?"
+    r"п[ие]зд[а-яё]*)"
+    r"|(?:(?:на|по|за|до|про|пере|вы|с|от|под|при|раз|об|о|у|в|не)?"
+    r"(?:[её]б(?:а[тлн]|у[тч]|ё[тш]|е[тш]|н[уыа]|л[аои]|уч|ыр|ан|ош)[а-яё]*|[её]б[а-яё]{0,2}|[её]бан[а-яё]*))"
+    r"|(?:муда[кч][а-яё]*|мудил[а-яё]*|гандон[а-яё]*|долбо[её]б[а-яё]*"
+    r"|су(?:ка|ки|ку|кой|чка|чки|чек)|пид(?:ор|ар|ер|орас)[а-яё]*))",
+    re.IGNORECASE,
+)
+_WORD = re.compile(r"[а-яё]+", re.IGNORECASE)
+
+
+def censor_text(text: str) -> str:
+    def mask(match):
+        word=match.group(0)
+        if not _OBSCENE.fullmatch(word):
+            return word
+        # Always preserve the initial and final letters. Mask only 1–3
+        # internal letters; punctuation removal has already happened.
+        count=min(3,max(1,len(word)-2))
+        return word[0]+"*#*"[:count]+word[1+count:]
+    return _WORD.sub(mask,text)
+
+
+def caption_text(value: str, remove_punctuation: bool = False,
+                 censor_profanity: bool = False) -> str:
     """Sanitize ASS markup and optionally remove punctuation from speech.
 
     Preserve lexical hyphens/apostrophes inside words such as «кто-то»,
@@ -124,7 +155,7 @@ def caption_text(value: str, remove_punctuation: bool = False) -> str:
     """
     text = clean_text(value)
     if not remove_punctuation:
-        return text
+        return censor_text(text) if censor_profanity else text
     result = []
     for i, char in enumerate(text):
         if not unicodedata.category(char).startswith("P"):
@@ -133,7 +164,8 @@ def caption_text(value: str, remove_punctuation: bool = False) -> str:
         if char in ("-", "‐", "‑", "'", "’") and i and i + 1 < len(text):
             if text[i - 1].isalnum() and text[i + 1].isalnum():
                 result.append(char)
-    return "".join(result).strip()
+    text = "".join(result).strip()
+    return censor_text(text) if censor_profanity else text
 
 
 def _group_words(segments, word_limit: int) -> list[tuple[str, object]]:
@@ -190,6 +222,7 @@ def subtitle_ass(
     remove_punctuation: bool = False,
     size_percent: int = 100, letter_case: str = "source",
     font_family: str = "",
+    censor_profanity: bool = False,
 ) -> tuple[str, int]:
     """Create ASS cues with configurable words, no invented word timestamps."""
     style, position = validate(style, position)
@@ -199,6 +232,8 @@ def subtitle_ass(
     offset = float(offset)
     if not math.isfinite(offset) or abs(offset) > 5:
         raise ValueError("Сдвиг субтитров должен быть от -5 до +5 секунд.")
+    if not isinstance(censor_profanity, bool):
+        raise ValueError("Настройка цензуры должна быть true/false.")
     if not isinstance(remove_punctuation, bool):
         raise ValueError("Настройка пунктуации должна быть true/false.")
     data = dict(STYLES[style])
@@ -215,7 +250,7 @@ def subtitle_ass(
         if kind == "words":
             group = payload
             parts = [apply_caption_case(
-                caption_text(getattr(word, "word", ""), remove_punctuation),
+                caption_text(getattr(word, "word", ""), remove_punctuation, censor_profanity),
                 letter_case, data["uppercase"],
             ) for word in group]
             nonempty = [(word, part) for word, part in zip(group, parts) if part]
@@ -240,7 +275,7 @@ def subtitle_ass(
         else:
             segment = payload
             value = apply_caption_case(
-                caption_text(getattr(segment, "text", ""), remove_punctuation),
+                caption_text(getattr(segment, "text", ""), remove_punctuation, censor_profanity),
                 letter_case, data["uppercase"],
             )
             if not value:
@@ -281,11 +316,12 @@ def save_ass(
     remove_punctuation: bool = False,
     size_percent: int = 100, letter_case: str = "source",
     font_family: str = "",
+    censor_profanity: bool = False,
 ) -> int:
     content, count = subtitle_ass(
         segments, width, height, style, position, offset,
         words_per_caption, remove_punctuation,
-        size_percent, letter_case, font_family,
+        size_percent, letter_case, font_family, censor_profanity,
     )
     Path(path).write_text(content, encoding="utf-8")
     return count
