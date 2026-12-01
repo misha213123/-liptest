@@ -42,6 +42,7 @@ class Video2XIntegrationTests(unittest.TestCase):
     def test_select_modes(self):
         from film_video2x import options
         self.assertEqual(options({}), ("off", 1))
+        self.assertEqual(options({"video2x_rife":3}), ("off",3))
         self.assertEqual(options({
             "video2x_upscale": "realesrgan-plus", "video2x_rife": 2
         }), ("realesrgan-plus", 2))
@@ -72,6 +73,11 @@ class Video2XIntegrationTests(unittest.TestCase):
         self.assertEqual(rife[rife.index("--scene-thresh") + 1], "20")
         self.assertEqual(rife[rife.index("-i") + 1], str(steps[0][2]))
         self.assertTrue(all(isinstance(arg, str) for arg in upscale + rife))
+
+    def test_rife_3x_cli(self):
+        from film_video2x import build_steps
+        cmd=build_steps("video2x.exe",Path("source.mp4"),Path("out"),"off",3,674,540)[0][1]
+        self.assertEqual(cmd[cmd.index("-m")+1],"3")
 
     def test_native_model_scales_and_required_files(self):
         from film_video2x import upscale_factor, required_model_files
@@ -617,6 +623,16 @@ class FilmBeautySmartColorsTests(unittest.TestCase):
             self.assertNotEqual(path.read_bytes(), original)
             self.assertEqual(summary["faces"], 0)
 
+    def test_cpu_bilateral_backend_matches_original(self):
+        import cv2
+        import numpy as np
+        from film_beauty import BeautyBilateralBackend
+        image=np.random.default_rng(42).integers(0,256,(128,128,3),dtype=np.uint8)
+        backend=BeautyBilateralBackend(cv2,np,enabled=False)
+        self.assertTrue(np.array_equal(backend(image,9,24,6),
+                                       cv2.bilateralFilter(image,9,24,6)))
+        self.assertFalse(backend.used)
+
     def test_face_detector_is_used_only_for_beauty(self):
         import cv2
         import numpy as np
@@ -710,8 +726,9 @@ class FilmSmoothVividPresetTests(unittest.TestCase):
 
     def test_turbo_rife_multiplier(self):
         from film_render import turbo_rife_multiplier
-        self.assertEqual(turbo_rife_multiplier(25, 60), 1)
-        self.assertEqual(turbo_rife_multiplier(24, 60), 1)
+        self.assertEqual(turbo_rife_multiplier(25, 60), 3)
+        self.assertEqual(turbo_rife_multiplier(24, 60), 3)
+        self.assertEqual(turbo_rife_multiplier(20, 60), 3)
         self.assertEqual(turbo_rife_multiplier(15, 60), 4)
         self.assertEqual(turbo_rife_multiplier(30, 60), 2)
         self.assertEqual(turbo_rife_multiplier(29.97, 60), 2)
