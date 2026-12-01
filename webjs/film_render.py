@@ -45,7 +45,7 @@ from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
 from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_pro_color import pro_filters
-from film_vivid import vivid_filters, vivid_cleanup_filters, cinematic_job
+from film_vivid import vivid_filters, vivid_cleanup_filters, cinematic_job, adaptive_job, adaptive_enabled
 from film_aniflow import scaling_filter, preflight as aniflow_preflight, gpu_command, uses_aniflow
 from film_beauty import (
     settings as beauty_settings, active as beauty_active,
@@ -911,6 +911,9 @@ def render(job: dict) -> dict:
     canvas_w, canvas_h = blur_canvas_dimensions(canvas_ratio, size) if blur_enabled else (target_w, target_h)
     top, bottom = source_borders(job, source, start, end, iw, ih)
     job = cinematic_job(adapt_grade(job, source, start, end, top, bottom), source, start, end, top, bottom)
+    if adaptive_enabled(job):
+        ui_phase("adaptive", "Анализ освещения сцен · Adaptive HDR", "CPU")
+        job = adaptive_job(job, source, start, end, top, bottom)
     if job.get("grade_adaptation"):
         print("[color] " + job["grade_adaptation"], flush=True)
     active_h = ih - top - bottom
