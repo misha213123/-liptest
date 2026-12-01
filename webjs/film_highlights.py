@@ -361,33 +361,23 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
 
     cachedir = media_cache_directory(source, settings["language"])
     cachedir.mkdir(parents=True, exist_ok=True)
-    result_path = cachedir / (
-        f"best_{settings['count']}_{settings['min_duration']}_"
-        f"{settings['max_duration']}_v1.json"
-    )
     mode = settings["mode"]
-    if mode == "legacy":
-        # Old results remain accessible only in the explicitly legacy mode.
-        matches = [result_path, *sorted(cachedir.glob(
-            f"best_*_{settings['min_duration']}_{settings['max_duration']}_v1.json"
-        ))]
+    model_name = os.environ.get("FILM_HIGHLIGHTS_MODEL", RANKING_MODEL)
+    def digest(value):
+        return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True).encode("utf-8")).hexdigest()[:32]
+    result_path = cachedir / f"complete_v4_{digest({'settings':settings,'model':model_name})}.json"
+    # Old final results may have too few clips or unverified endings.
+    # Reuse as candidates only; never return them as the final answer.
+    prior=[]
+    if mode=="legacy":
+        paths=list(cachedir.glob(f"best_*_{settings['min_duration']}_{settings['max_duration']}_v1.json"))
     else:
-        signature = hashlib.sha256(json.dumps({"settings":settings,"model":os.environ.get("FILM_HIGHLIGHTS_MODEL",RANKING_MODEL),"version":3},
-                                              sort_keys=True,ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
-        result_path = cachedir / f"story_{signature}.json"
-        matches = [] if mode == "full" else [result_path]
-    for path in dict.fromkeys(matches):
-        data = read_json_cache(path, dict)
-        if not data or not data.get("ok") or not isinstance(data.get("highlights"), list):
-            continue
-        if path != result_path and len(data["highlights"]) < settings["count"]:
-            continue
-        data["highlights"] = data["highlights"][:settings["count"]]
-        data["input_id"] = str(job.get("input_id") or "")
-        data["cached"] = True
-        data["api_calls"] = 0
-        report("♻ Готовые лучшие моменты из кэша (без расходов API)", 100)
-        return data
+        paths=[cachedir/f"story_{digest({'settings':{**settings,'count':n},'model':model_name,'version':3})}.json"
+               for n in range(2,13)]
+    for path in paths:
+        data=read_json_cache(path,dict)
+        if data and data.get("ok") and isinstance(data.get("highlights"),list):
+            prior.extend(data["highlights"])
 
     client = None
     api_calls = 0
@@ -413,7 +403,8 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
         return client
 
     report("Проверяю локальный кэш исходной серии", 5)
-    from film_story import Boundaries, scene_times, pause_times, full_episode, adjust_candidate, select_story
+    from film_story import Boundaries, scene_times, pause_times, full_episode
+    from film_complete import PhraseEnds, select_complete
     scenes = []
     if settings["scene_cuts"]:
         scene_path = cachedir / "scene_cuts_v1.json"
@@ -457,13 +448,14 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
             "В серии мало распознанных диалогов. Автоматический выбор "
             "по речи не подходит для немых/музыкальных сцен."
         )
-    boundaries = Boundaries(words, duration, scenes) if mode != "legacy" else None
+    boundaries = Boundaries(words, duration, scenes)
+    phrases = PhraseEnds(boundaries)
     rows = timestamped_lines(words, duration, seconds=6 if mode != "legacy" else 12)
     blocks: dict[int, list] = {}
     for row in rows:
         # 20-minute blocks cover the entire episode in chronological order.
         blocks.setdefault(int(row["start"] // 1200), []).append(row)
-    candidates = []
+    candidates = list(prior)
     report(f"Расшифровано {len(words)} слов; анализирую смысл сцен", 58)
     for i, block in enumerate(sorted(blocks)):
         # The candidate pool is independent of requested count. Save each paid
@@ -479,37 +471,56 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
             block_rows = [row for row in rows if left <= row["start"] < right]
             request_settings["block_cuts"] = [round(x,2) for x in scenes if left <= x <= right][:500]
             key_data.update({"block":block_rows,"story_settings":request_settings,"version":3})
-        signature = hashlib.sha256(json.dumps(key_data,ensure_ascii=False,sort_keys=True).encode("utf-8")).hexdigest()[:32]
-        block_path = cachedir / f"rank_{signature}.json"
-        saved = read_json_cache(block_path, list)
-        value = 59 + int(26 * i / len(blocks))
-        if saved is None:
-            report(f"OpenAI оценивает новые сцены: часть {i+1}/{len(blocks)}", value)
-            saved = _model_response(get_client, block_rows, request_settings)
-            write_json_cache(block_path, saved)
+        # Old story rank hashes included count. Recover ALL matching pools
+        # for counts 2..12, then store a count-independent candidate pool.
+        if mode!="legacy":
+            old_keys=[{**key_data,"story_settings":{**request_settings,"count":n}} for n in range(2,13)]
+            key_data={**key_data,"story_settings":{k:v for k,v in request_settings.items() if k!="count"},"version":4}
         else:
-            report(f"♻ Оценки сцен из кэша: часть {i+1}/{len(blocks)}", value)
-        candidates.extend(saved)
-    report("Сравниваю сцены и исключаю повторяющиеся моменты", 90)
-    if mode == "legacy":
-        selected = choose_highlights(candidates, words, duration, settings["count"],
-                                     settings["min_duration"], settings["max_duration"])
-    else:
-        adjusted = []
-        for raw in candidates:
-            candidate = adjust_candidate(raw,boundaries,settings["min_duration"],
-                                         settings["max_duration"],settings["ending"])
-            if candidate is None:
-                continue
-            verified = _score_candidate(candidate,duration,settings["min_duration"],settings["max_duration"],words)
+            old_keys=[]
+        block_path=cachedir/f"rank_{digest(key_data)}.json"
+        pools=[]
+        saved=read_json_cache(block_path,list)
+        if saved is not None:pools.extend(saved)
+        for old_key in old_keys:
+            old=read_json_cache(cachedir/f"rank_{digest(old_key)}.json",list)
+            if old is not None:pools.extend(old)
+        value=59+int(26*i/max(1,len(blocks)))
+        if not pools and job.get("cache_only") is not True:
+            report(f"OpenAI оценивает новые сцены: часть {i+1}/{len(blocks)}",value)
+            pools=_model_response(get_client,block_rows,request_settings)
+        elif pools:
+            report(f"♻ Все сохранённые оценки сцен: часть {i+1}/{len(blocks)}",value)
+        if pools:
+            unique={json.dumps(x,ensure_ascii=False,sort_keys=True):x for x in pools if isinstance(x,dict)}
+            pools=list(unique.values())
+            write_json_cache(block_path,pools)
+        candidates.extend(pools)
+    report("Проверяю окончания реплик и подбираю непересекающиеся сцены",90)
+    adjusted=[]
+    for raw in candidates:
+        candidate=phrases.adjust(raw,settings["min_duration"],settings["max_duration"],settings["ending"])
+        if candidate is None:continue
+        verified=_score_candidate(candidate,duration,settings["min_duration"],settings["max_duration"],words)
+        if verified:
+            verified["thread"]=re.sub(r"[\r\n\t]+"," ",str(candidate.get("thread") or ""))[:100]
+            verified["boundary"]="phrase_pause"
+            verified["selection_source"]="ranked"
+            adjusted.append(verified)
+    selected=select_complete(adjusted,settings["count"],mode)
+    if len(selected)<settings["count"] and mode!="story":
+        report("Дополняю список по сохранённым диалогам, без новых API-вызовов",94)
+        local=[]
+        for raw in phrases.local_candidates(settings["min_duration"],settings["max_duration"]):
+            verified=_score_candidate(raw,duration,settings["min_duration"],settings["max_duration"],words)
             if verified:
-                verified["thread"] = re.sub(r"[\r\n\t]+"," ",str(candidate.get("thread") or ""))[:100]
-                verified["boundary"] = candidate["boundary"]
-                adjusted.append(verified)
-        selected = select_story(adjusted,settings["count"],mode)
+                verified["boundary"]="phrase_pause"
+                verified["selection_source"]="local"
+                local.append(verified)
+        selected=select_complete(adjusted+local,settings["count"],mode)
     if not selected:
         raise RuntimeError(
-            "OpenAI не нашёл достаточно подтверждённых диалогами сцен. "
+            "Не найдено сцен с естественным окончанием реплики в заданной длительности. "
             "Попробуй уменьшить минимальную длительность."
         )
     result = {
@@ -524,9 +535,12 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
         "input_id": str(job.get("input_id") or ""),
         "title": {"series":"Сериал по частям","story":"Сюжетная линия","complete":"Завершённые сцены"}.get(mode,"Лучшие моменты серии"),
         "highlights": selected,
+        "requested_count":settings["count"],
+        "local_count":sum(x.get("selection_source")=="local" for x in selected),
+        "boundary_policy":"phrase_pause",
     }
     write_json_cache(result_path, result)
-    report(f"Найдено {len(selected)} лучших моментов", 100)
+    report(f"Найдено {len(selected)} из {settings['count']} моментов с проверенными паузами; локальных дополнений: {result['local_count']}", 100)
     return result
 
 

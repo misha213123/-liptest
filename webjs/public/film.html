@@ -1487,7 +1487,7 @@ function displayFilmHighlights(data) {
     const reason=document.createElement('p');
     reason.textContent=h.reason;
     const quote=document.createElement('small');
-    quote.textContent=(h.thread?'Линия: '+h.thread+' · ':'')+(h.boundary==='forced'?'Проверь границу вручную. ':'')+(h.quote?'Диалог: '+h.quote:'');
+    quote.textContent=(h.selection_source==='local'?'Локальный отбор по кэшу · ':h.boundary==='phrase_pause'?'Окончание по паузе · ':'')+(h.thread?'Линия: '+h.thread+' · ':'')+(h.boundary==='forced'?'Проверь границу вручную. ':'')+(h.quote?'Диалог: '+h.quote:'');
     const controls=document.createElement('div');
     const select=document.createElement('button');
     select.type='button';
@@ -1511,7 +1511,9 @@ function displayFilmHighlights(data) {
   status('highlightsStatus',(data.title||'Найдено')+': '+data.highlights.length+
     ' частей ('+Math.round(data.analyzed_seconds/60)+
     ' мин анализа). '+(data.story_mode==='full'?'Локальная нарезка, 0 API-вызовов.':data.cached?'Из кэша, без повторных API-вызовов.':
-    'Результат сохранён в кэше. Новых API-вызовов: '+(data.api_calls??'—')+'.'));
+    'Результат сохранён в кэше. Новых API-вызовов: '+(data.api_calls??'—')+'.')+
+    (data.local_count?' Локально дополнено: '+data.local_count+'.':'')+
+    (data.requested_count&&data.highlights.length<data.requested_count?' Найдено '+data.highlights.length+' из '+data.requested_count+': остальные не помещаются без повторов или обрыва реплики. Попробуй уменьшить минимум или увеличить максимум.':''));
 }
 function finishFilmHighlightSearch(){
   highlightSearching=false;

@@ -1474,9 +1474,9 @@ class FilmHighlightDiscoveryTests(unittest.TestCase):
             src.write_bytes(b"fake")
             cache = folder / "cache"
             cache.mkdir()
-            highlights = [{"rank": i, "title": str(i)} for i in range(1, 7)]
-            (cache / "best_6_18_55_v1.json").write_text(
-                json.dumps({"ok": True, "highlights": highlights}), encoding="utf-8")
+            words=[{"start":i+.1,"end":i+.55,"word":"реплика." if i%10==9 else "слово"}
+                   for i in range(110)]
+            (cache/"transcript.json").write_text(json.dumps(words),encoding="utf-8")
             client = Mock()
             with patch("film_highlights.authorized_input", return_value=src), \
                  patch("film_highlights.probe", return_value={"duration": 120}), \
@@ -1486,6 +1486,7 @@ class FilmHighlightDiscoveryTests(unittest.TestCase):
                 self.assertTrue(got["cached"])
                 self.assertEqual(got["api_calls"], 0)
                 self.assertEqual(len(got["highlights"]), 3)
+                (cache/"transcript.json").unlink()
                 with self.assertRaisesRegex(RuntimeError, "В кэше нет"):
                     analyse({"count": 6, "min_duration": 20, "cache_only": True},
                             client_factory=client, report=lambda *_: None)
