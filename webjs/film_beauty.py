@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 from film_runtime import face_detector, optional_profile_detector
-from film_render_status import metrics as ui_metrics
+from film_render_status import metrics as ui_metrics, attempt as ui_attempt
 import time
 
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -145,7 +145,85 @@ def smart_colors(frame, cv2, np, color_strength: float, clarity: float):
     return result
 
 
-def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float):
+class BeautyBilateralBackend:
+    """Use OpenCL's GPU-capable UMat path only if it is faster and close to CPU.
+
+    The geometric face masks and Haar detection stay on CPU. OpenCV can
+    internally fall back for unsupported UMat kernels; do not claim CUDA
+    or that all processing takes place on the device.
+    """
+    def __init__(self, cv2, np, enabled=False):
+        self.cv2, self.np = cv2, np
+        self.device = ""
+        self.choices = {}
+        self.used = False
+        if not enabled:
+            return
+        try:
+            if not cv2.ocl.haveOpenCL():
+                return
+            cv2.ocl.setUseOpenCL(True)
+            device = cv2.ocl.Device_getDefault()
+            if cv2.ocl.useOpenCL() and device.type() & cv2.ocl.Device_TYPE_GPU:
+                self.device = str(device.name())
+                print("[beauty] OpenCL GPU device available: "+self.device,flush=True)
+        except Exception as exc:
+            print("[beauty] OpenCL unavailable; CPU: "+str(exc)[:160],flush=True)
+
+    def _gpu(self, region, diameter, color, space):
+        cv2=self.cv2
+        return cv2.bilateralFilter(cv2.UMat(region),diameter,color,space).get()
+
+    def __call__(self, region, diameter, color, space):
+        cv2,np=self.cv2,self.np
+        cpu=lambda: cv2.bilateralFilter(region,diameter,color,space)
+        pixels=region.shape[0]*region.shape[1]
+        if not self.device or pixels < 96*96:
+            return cpu()
+        key=(region.ndim, 0 if pixels<256*256 else 1)
+        if key not in self.choices:
+            self.choices[key]=False
+            try:
+                # Compile/warm the actual operation before timing. Include
+                # upload/download so tiny face regions never slow down.
+                gpu_result=self._gpu(region,diameter,color,space)
+                reference=cpu()
+                delta=np.abs(gpu_result.astype(np.int16)-reference.astype(np.int16))
+                if float(delta.max())>2 or float(delta.mean())>.25:
+                    return reference
+                begin=time.perf_counter()
+                for _ in range(3):
+                    cpu()
+                cpu_time=time.perf_counter()-begin
+                begin=time.perf_counter()
+                for _ in range(3):
+                    self._gpu(region,diameter,color,space)
+                gpu_time=time.perf_counter()-begin
+                self.choices[key]=gpu_time < cpu_time*.90
+                print(f"[beauty] Bilateral {region.shape}: CPU {cpu_time:.3f}s / OpenCL {gpu_time:.3f}s; "
+                      f"selected {'OpenCL' if self.choices[key] else 'CPU'}",flush=True)
+                if self.choices[key]:
+                    if not self.used:
+                        self.used=True
+                        ui_attempt("CPU-маски + OpenCL UMat · "+self.device)
+                    return gpu_result
+                return reference
+            except Exception as exc:
+                print("[beauty] OpenCL benchmark failed; CPU: "+str(exc)[:180],flush=True)
+                return cpu()
+        if self.choices[key]:
+            try:
+                return self._gpu(region,diameter,color,space)
+            except Exception as exc:
+                self.choices[key]=False
+                print("[beauty] OpenCL filter failed; CPU fallback: "+str(exc)[:180],flush=True)
+                if not any(self.choices.values()):
+                    ui_attempt("CPU · OpenCV (OpenCL недоступен)")
+        return cpu()
+
+
+def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
+                bilateral=None):
     """Retouch skin within a soft face ellipse, preserving lips/eyes/contours."""
     if not skin_strength and not tone_strength:
         return frame
@@ -195,14 +273,15 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float)
 
     original=region.astype(np.float32)
     revised=original.copy()
+    bilateral=bilateral or cv2.bilateralFilter
     if skin_strength:
         # Keep the native face geometry. A moderate-range bilateral filter
         # removes small fluctuations without merging unrelated features.
         # Never use the previous heavily downscaled Gaussian face layer.
-        smooth=cv2.bilateralFilter(region,9,16+18*skin_strength,3+5*skin_strength)
+        smooth=bilateral(region,9,16+18*skin_strength,3+5*skin_strength)
         if skin_strength>.65:
             extra=(skin_strength-.65)/.35
-            second=cv2.bilateralFilter(smooth,9,19,6)
+            second=bilateral(smooth,9,19,6)
             smooth=cv2.addWeighted(smooth,1-extra,second,extra,0)
         # Bound local pixel changes even at 100%; large dark/light features
         # cannot disappear into the surrounding skin.
@@ -211,7 +290,7 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float)
     if tone_strength:
         lab=cv2.cvtColor(np.rint(np.clip(revised,0,255)).astype(np.uint8),cv2.COLOR_BGR2LAB)
         lum=lab[:,:,0]
-        even=cv2.bilateralFilter(lum,9,12+8*tone_strength,4+4*tone_strength)
+        even=bilateral(lum,9,12+8*tone_strength,4+4*tone_strength)
         change=np.clip(even.astype(np.float32)-lum.astype(np.float32),-10.,10.)
         new_lum=np.rint(np.clip(lum.astype(np.float32)+change,0,255)).astype(np.uint8)
         updated=lab.copy()
@@ -226,11 +305,12 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float)
 
 class VideoProcessor:
     def __init__(self, options: dict, cache_dir: Path, cv2=None, np=None,
-                 detector=None, profile=None):
+                 detector=None, profile=None, use_gpu=False):
         if cv2 is None or np is None:
             cv2, np = _cv()
         self.cv2, self.np = cv2, np
         self.options = options
+        self.bilateral=BeautyBilateralBackend(cv2,np,use_gpu and options['beauty'])
         self.detector = detector
         self.profile = profile
         if options["beauty"] and self.detector is None:
@@ -280,7 +360,8 @@ class VideoProcessor:
         if self.options["beauty"]:
             for box in self.boxes:
                 result = beauty_face(result, box, cv2, np,
-                                     self.options["skin"], self.options["tone"])
+                                     self.options["skin"], self.options["tone"],
+                                     bilateral=self.bilateral)
         self.frame_index += 1
         return result
 
@@ -300,7 +381,7 @@ def _read_frame(reader, size: int) -> bytes:
 def process_clip(
     source: Path, out: Path, ffmpeg: str, start: float, duration: float,
     fps: float, width: int, height: int, options: dict, cache_dir: Path,
-    report=None,
+    report=None, use_gpu=False,
 ) -> tuple[Path, dict]:
     """Local frame pass -> high-quality video-only MP4; later mux source audio."""
     if not active(options):
@@ -310,7 +391,7 @@ def process_clip(
     if width < 2 or height < 2 or width * height > 3840 * 2160:
         raise ValueError("Неверный размер источника для Face Beauty.")
     cv2, np = _cv()
-    processor = VideoProcessor(options, cache_dir, cv2=cv2, np=np)
+    processor = VideoProcessor(options, cache_dir, cv2=cv2, np=np, use_gpu=use_gpu)
     frame_bytes = width * height * 3
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -389,7 +470,9 @@ def process_clip(
                 )
         if not out.is_file() or out.stat().st_size < 500:
             raise RuntimeError("Face Beauty не сформировал видео.")
-        info = {"frames": frames, "faces_detected_frames": processor.faces_seen}
+        info = {"frames": frames, "faces_detected_frames": processor.faces_seen,
+                "opencl_bilateral_used":processor.bilateral.used,
+                "opencl_device":processor.bilateral.device if processor.bilateral.used else ""}
         print(
             f"[beauty] Completed {frames} frames; face regions processed in "
             f"{processor.faces_seen} frames (approximate count).",
