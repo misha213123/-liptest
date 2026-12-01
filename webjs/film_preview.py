@@ -43,7 +43,7 @@ def render_preview(job: dict, output: Path) -> dict:
     if start < 0 or end <= start:
         raise ValueError("Укажи правильный диапазон времени.")
     if dims["duration"] and start >= dims["duration"]:
-        raise ValueError("Таймкод вне видео.")
+        raise ValueError(f"Начало сцены {start:.2f} с выходит за длительность исходника {dims['duration']:.2f} с. Проверь таймкоды.")
     try:
         position = float(job.get("preview_position", 50))
     except (TypeError, ValueError) as exc:

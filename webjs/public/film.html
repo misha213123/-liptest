@@ -333,8 +333,9 @@
       <section class="card">
         <h2>3. Выбор момента и кадрирование</h2>
         <div class="grid2">
-          <div><label for="start">Начало сцены</label><input id="start" value="00:01:00" placeholder="00:01:00"></div>
-          <div><label for="end">Конец сцены</label><input id="end" value="00:01:40" placeholder="00:01:40"></div>
+          <div><label for="start">Начало сцены</label><input id="start" value="00:00:00" placeholder="00:00:00"></div>
+          <div><label for="end">Конец сцены</label><input id="end" value="00:00:40" placeholder="00:00:40"></div>
+          <div id="sourceDurationHint" class="hint" style="grid-column:1/-1">Длительность будет определена после импорта.</div>
         </div>
         <p class="hint">Первый вариант модуля использует выбранные тобой таймкоды. Максимум 5 минут на клип.</p>
         <div class="fieldset" style="margin-top:18px">
@@ -697,8 +698,47 @@ try {
   const last=localStorage.getItem(lastFilmInputKey)||'';
   if(/^[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)$/.test(last)) uploadedId=last;
 } catch {}
+let sourceDuration=0,sourceInfoId='',sourceInfoPending=null;
+const lastFilmRangeKey='filmStudioLastLocalRangeV1';
 function rememberFilmInput(id){
   try {localStorage.setItem(lastFilmInputKey,id)} catch {}
+}
+function rememberFilmRange(){
+  if(!uploadedId||sourceInfoId!==uploadedId||!sourceDuration)return;
+  const start=timestamp($('start').value),end=timestamp($('end').value);
+  if(Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&end>start&&end<=sourceDuration+.001){
+    try{localStorage.setItem(lastFilmRangeKey,JSON.stringify({id:uploadedId,start,end}))}catch{}
+  }
+}
+async function ensureSourceInfo(){
+  const id=uploadedId;
+  if(!id)return false;
+  if(sourceInfoId===id&&sourceDuration>0)return true;
+  if(sourceInfoPending?.id===id)return sourceInfoPending.promise;
+  const promise=(async()=>{
+    try{
+      const response=await fetch('/api/film/source-info?id='+encodeURIComponent(id),{cache:'no-store'});
+      const data=await response.json();
+      if(id!==uploadedId)return false;
+      if(!response.ok||!data.ok)throw Error(data.error||'Не удалось проверить исходник.');
+      sourceDuration=Number(data.duration);sourceInfoId=id;
+      let saved=null;try{saved=JSON.parse(localStorage.getItem(lastFilmRangeKey)||'null')}catch{}
+      let start=0,end=Math.min(40,Math.floor(sourceDuration*100)/100||sourceDuration);
+      if(saved?.id===id&&Number.isFinite(saved.start)&&Number.isFinite(saved.end)&&saved.start>=0&&saved.end>saved.start&&saved.end<=sourceDuration+.001){
+        start=saved.start;end=saved.end;
+      }
+      $('start').value=formatHighlightTime(start);
+      $('end').value=formatHighlightTime(end);
+      $('sourceDurationHint').textContent='Длительность исходника: '+formatHighlightTime(sourceDuration);
+      rememberFilmRange();
+      return true;
+    }catch(error){
+      if(id===uploadedId){sourceDuration=0;sourceInfoId='';status('previewStatus',error.message);}
+      return false;
+    }
+  })();
+  sourceInfoPending={id,promise};
+  try{return await promise;}finally{if(sourceInfoPending?.promise===promise)sourceInfoPending=null;}
 }
 let captionStyle='bold',previewTimer=null,previewWorking=false,previewQueued=false,previewLoaded=false,preparedPreviewShown=false;
 let previewOriginal='',previewGraded='',showProcessed=true;
@@ -762,6 +802,7 @@ async function importBrowserDownload(id,isAutomatic=false){
     if(!response.ok||!data.ok)throw new Error(data.error||'Не удалось импортировать видео');
     uploadedId=data.input_id;
     rememberFilmInput(uploadedId);
+    await ensureSourceInfo();
     scheduleFilmPreview();
     status('downloadsStatus','✅ Импортирован: '+data.filename+' ('+numberMB(data.bytes)+'). '+
       (data.method==='hardlink'?'Без повторного копирования.':'Скопирован локально.')+
@@ -832,12 +873,13 @@ $('uploadBtn').onclick=()=>{
   xhr.upload.onprogress=e=>{
     if(e.lengthComputable){const pct=Math.round(e.loaded/e.total*100);$('uploadProgress').value=pct;status('uploadStatus','Загружаю файл: '+pct+'%');}
   };
-  xhr.onload=()=>{
+  xhr.onload=async()=>{
     $('uploadBtn').disabled=false;
     let j={};try{j=JSON.parse(xhr.responseText)}catch{}
     if(xhr.status===200&&j.ok){
       uploadedId=j.input_id;
       rememberFilmInput(uploadedId);
+      await ensureSourceInfo();
       scheduleFilmPreview();
       status('uploadStatus','Файл готов: '+j.filename+' ('+Math.round(j.bytes/1048576)+' МБ). Будет использован для нарезки.');
     }else status('uploadStatus','Ошибка: '+(j.error||'Не удалось сохранить файл'));
@@ -1171,12 +1213,19 @@ async function loadFilmPreview(){
     return;
   }
   if(previewWorking){previewQueued=true;return}
+  if(!await ensureSourceInfo())return;
+  if(previewWorking){previewQueued=true;return}
   const start=timestamp($('start').value);
   const end=timestamp($('end').value);
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){
     status('previewStatus','Проверь таймкоды начала и конца.');
     return;
   }
+  if(start>=sourceDuration||end>sourceDuration+.01){
+    status('previewStatus','Выбранный отрезок выходит за длительность '+formatHighlightTime(sourceDuration)+'. Исправь начало и конец в разделе кадрирования.');
+    return;
+  }
+  rememberFilmRange();
   const payload={
     input_id:uploadedId,start,end,ratio:$('ratio').value,
     preview_quality:'hd',
@@ -1271,7 +1320,7 @@ function movePreview(delta){
 }
 $('prevFrameBtn').onclick=()=>movePreview(-5);
 $('nextFrameBtn').onclick=()=>movePreview(5);
-['start','end'].forEach(id=>$(id).addEventListener('change',scheduleFilmPreview));
+['start','end'].forEach(id=>$(id).addEventListener('change',()=>{rememberFilmRange();scheduleFilmPreview()}));
 ['face','faceFocus'].forEach(id=>$(id).addEventListener('change',scheduleFilmPreview));
 $('captions').addEventListener('change',editCaption);
 $('editPreviewBtn').onclick=editCaption;
@@ -1368,6 +1417,7 @@ function chooseFilmHighlight(h,card) {
   selectedHighlight=h;
   $('start').value=formatHighlightTime(h.start);
   $('end').value=formatHighlightTime(h.end);
+  rememberFilmRange();
   document.querySelectorAll('.moment').forEach(node=>node.classList.remove('selected'));
   if(card)card.classList.add('selected');
   $('previewPosition').value=50;
@@ -1625,6 +1675,7 @@ async function renderOne(payload,entry,index,total){
 async function runRenderQueue(items){
   if(busy||queueRunning||!items.length)return;
   if(!uploadedId&&!catalog)return status('renderStatus','Сначала загрузи исходник.');
+  if(uploadedId&&(!await ensureSourceInfo()||items.some(h=>h.start>=sourceDuration||h.end>sourceDuration+.01)))return status('renderStatus','Проверь таймкоды и длительность исходника перед рендером.');
   if(items.some(h=>!Number.isFinite(h.start)||!Number.isFinite(h.end)||h.end-h.start<1||h.end-h.start>300))return status('renderStatus','Неверные таймкоды: от 1 секунды до 5 минут.');
   // Snapshot all render settings and the source before starting the queue.
   const jobs=items.map((h,index)=>({h,payload:{

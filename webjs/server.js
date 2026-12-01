@@ -538,7 +538,7 @@ const server = http.createServer((req, res) => {
     }
     // --- public routes: video stream & download (tanpa auth) ---
     const mVidPub = p.match(/^\/(video|download)\/([^/]+)\/(.+)$/);
-    if (mVidPub && !/^\/(video|download)\/film\/[a-f0-9]{12}\/(final|film_prepared)\.mp4$/.test(p)) {
+    if (mVidPub && !/^\/(video|download)\/film\/[a-f0-9]{12}\/(final|film_prepared)\.mp4$/.test(p) && !/^\/video\/film\/source\/[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)$/.test(p)) {
       const parts = mVidPub[3].split('/').map(safe);
       if (parts.length !== 2) return json(res, 400, { error: 'bad path' });
       const fp = resolveClipFile(safe(mVidPub[2]), parts[0], parts[1]);
@@ -1751,6 +1751,24 @@ except Exception as e:
 
     // Real local 1-frame preview: source crop, face position and color.
     // GPU inference runs only when the user explicitly clicks Test AI on 1 frame.
+    if (p === '/api/film/source-info' && req.method === 'GET') {
+      if (!isLocalRequest(req)) return json(res,403,{error:'Только локальный доступ.'});
+      const id=u.searchParams.get('id')||'';
+      if(!/^[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)$/.test(id))return json(res,400,{error:'Неверный исходник.'});
+      const file=path.join(ROOT,'output','film_inputs',id);
+      if(!fs.existsSync(file)||!fs.statSync(file).isFile())return json(res,404,{error:'Исходник не найден. Импортируй видео заново.'});
+      const binary=path.join(path.dirname(FFMPEG),isWin?'ffprobe.exe':'ffprobe');
+      execFile(binary,['-v','error','-select_streams','v:0','-show_entries','stream=width,height:format=duration','-of','json',file],
+        {timeout:30000,maxBuffer:65536,windowsHide:true},(err,stdout)=>{
+          if(err)return json(res,422,{error:'Не удалось определить длительность исходника.'});
+          try{
+            const info=JSON.parse(stdout),duration=Number(info.format?.duration);
+            if(!Number.isFinite(duration)||duration<=0||!info.streams?.length)throw Error('invalid metadata');
+            return json(res,200,{ok:true,duration,width:info.streams[0].width,height:info.streams[0].height});
+          }catch{return json(res,422,{error:'Видео не содержит читаемой дорожки или длительности.'});}
+        });
+      return;
+    }
     if (p === '/api/film/preview' && req.method === 'POST') {
       if (!isLocalRequest(req)) {
         return json(res, 403, { error: 'Предпросмотр доступен только на этом компьютере.' });
