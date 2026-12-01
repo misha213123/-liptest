@@ -25,7 +25,7 @@ MODELS = {
     "realesr-animevideov3": ("realesrgan", "realesr-animevideov3"),
     "anime4k-v4-a+a": ("libplacebo", "anime4k-v4-a+a"),
 }
-FRAME_MULTIPLIERS = (1, 2, 4)
+FRAME_MULTIPLIERS = (1, 2, 3, 4)
 
 # Actual .param/.bin combinations shipped with Video2X 6.4.0.
 # realesrgan-plus-x2 does NOT exist; realesrgan-plus-x4 does.
@@ -146,7 +146,7 @@ def options(job: dict) -> tuple[str, int]:
     except (ValueError, TypeError):
         raise ValueError("Неверный множитель Video2X RIFE.") from None
     if multiplier not in FRAME_MULTIPLIERS:
-        raise ValueError("RIFE поддерживает множитель 1, 2 или 4.")
+        raise ValueError("RIFE поддерживает множитель 1, 2, 3 или 4.")
     return model, multiplier
 
 
@@ -348,8 +348,10 @@ def validate_completed_video(ffprobe: str, source: Path, target: Path,
     expected_frames = source_frames * multiplier
     expected_fps = source_fps * multiplier
     missing = expected_frames - actual_frames
-    # The CLI may omit the last two frames; do not accept truncated clips.
-    if (tw, th) != expected or abs(actual_fps - expected_fps) > .5 or not -1 <= missing <= 2:
+    # Video2X emits no interpolated frames before the first source frame.
+    # At multiplier M, M-1 missing frames are normal, not truncation.
+    # Permit the known small encoder boundary loss, never a partial clip.
+    if (tw, th) != expected or abs(actual_fps - expected_fps) > .5 or not -1 <= missing <= max(2, multiplier-1):
         raise RuntimeError(
             f"Video2X: проверка не пройдена: {tw}x{th}, {actual_frames}/{expected_frames} кадров, "
             f"{actual_fps:.3f}/{expected_fps:.3f} FPS. Ожидалось {expected}.")
@@ -372,6 +374,7 @@ def run_steps(
     report=None,
     timeout_seconds: int = 14400,
     ffprobe: str | None = None,
+    verify_output: bool = False,
 ) -> Path:
     """Return AI-processed file, leaving the original untouched on failures."""
     if model == "off" and multiplier == 1:
@@ -529,7 +532,13 @@ def run_steps(
         finally:
             if proc.poll() is None:
                 terminate_tree(proc)
-        if not target.is_file() or target.stat().st_size < 100_000:
+        minimum_bytes = 1000 if verify_output and ffprobe else 100_000
+        if not target.is_file() or target.stat().st_size < minimum_bytes:
             raise RuntimeError(f"Video2X: {label} не создал выходное видео.")
+        if verify_output and ffprobe and returncode == 0:
+            verified = validate_completed_video(ffprobe, current, target,
+                model if label == "AI upscale" else "off",
+                1 if label == "AI upscale" else multiplier, output_width, output_height)
+            print(f"[video2x] Verified {verified['frames']}/{verified['expected_frames']} frames at {verified['fps']:.3f} FPS.",flush=True)
         current = target
     return current
