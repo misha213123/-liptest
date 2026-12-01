@@ -710,7 +710,9 @@ class FilmSmoothVividPresetTests(unittest.TestCase):
 
     def test_turbo_rife_multiplier(self):
         from film_render import turbo_rife_multiplier
-        self.assertEqual(turbo_rife_multiplier(25, 60), 4)
+        self.assertEqual(turbo_rife_multiplier(25, 60), 1)
+        self.assertEqual(turbo_rife_multiplier(24, 60), 1)
+        self.assertEqual(turbo_rife_multiplier(15, 60), 4)
         self.assertEqual(turbo_rife_multiplier(30, 60), 2)
         self.assertEqual(turbo_rife_multiplier(29.97, 60), 2)
         self.assertEqual(turbo_rife_multiplier(60, 60), 1)
