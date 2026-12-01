@@ -162,54 +162,63 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float)
         ellipse, (w // 2, h // 2), (max(1, int(w * .45)), max(1, int(h * .48))),
         0, 0, 360, 255, -1,
     )
-    # Protect eyes/brows and lips; don't turn facial features into plastic.
-    ellipse[int(.22*h):int(.49*h), int(.12*w):int(.88*w)] = 0
-    ellipse[int(.73*h):int(.88*h), int(.26*w):int(.74*w)] = 0
+    # A profile face can have its mouth and eye near either side of the
+    # rectangle. Do not rely on a front-facing central mouth rectangle.
+    ellipse[int(.22*h):int(.49*h), :] = 0
+    ellipse[int(.70*h):int(.91*h), :] = 0
 
     ycrcb = cv2.cvtColor(region, cv2.COLOR_BGR2YCrCb)
-    # Use chroma to constrain smoothing to likely skin. Threshold is
-    # intentionally broad; the geometric mask still protects features.
-    cr = ycrcb[:, :, 1]
-    cb = ycrcb[:, :, 2]
+    cr, cb = ycrcb[:, :, 1], ycrcb[:, :, 2]
     skin = ((cr >= 119) & (cr <= 187) & (cb >= 73) & (cb <= 148)).astype(np.uint8)
-    mask = (ellipse.astype(np.float32) / 255.0) * skin.astype(np.float32)
-    feather = max(2.0, min(w, h) * .035)
-    mask = cv2.GaussianBlur(mask, (0, 0), feather)
-    # Feathered skin mask must not bleed back into the protected eye/lip regions.
-    mask[int(.26*h):int(.44*h), int(.18*w):int(.82*w)] = 0
-    mask[int(.76*h):int(.85*h), int(.30*w):int(.70*w)] = 0
+    # Avoid mixing the skin with hair, background and the facial silhouette.
+    inner_skin = cv2.erode(skin, np.ones((3,3), np.uint8))
+    mask = ellipse.astype(np.float32)/255.0 * inner_skin
+    feather = max(1.0, min(w,h)*.022)
+    mask = cv2.GaussianBlur(mask,(0,0),feather)*inner_skin
+    mask[int(.26*h):int(.44*h), :] = 0
+    mask[int(.74*h):int(.87*h), :] = 0
+
+    # Protect the nose, nostrils, lips, eyelids and other structural edges
+    # even when the detected face is turned or the box is slightly offset.
+    # Measure edges on a lightly smoothed guide, not on individual pores.
+    guide=cv2.GaussianBlur(ycrcb,(3,3),.65).astype(np.float32)
+    gx=cv2.Sobel(guide,cv2.CV_32F,1,0,ksize=3,scale=.125)
+    gy=cv2.Sobel(guide,cv2.CV_32F,0,1,ksize=3,scale=.125)
+    edge=np.max(np.sqrt(gx*gx+gy*gy),axis=2)
+    edge=cv2.dilate(edge,np.ones((3,3),np.uint8))
+    protection=1./(1.+(edge/6.)**4)
+    mask *= protection
     if float(mask.max()) < .05:
         return frame
 
-    original = region.astype(np.float32)
-    revised = original
+    original=region.astype(np.float32)
+    revised=original.copy()
     if skin_strength:
-        # Low-resolution edge-aware skin smoothing is fast even on a large
-        # close-up. At maximum strength, also remove fine texture using a
-        # broad low-frequency layer. Original features remain outside the mask.
-        factor = max(.25, min(1., 160. / max(w,h)))
-        small = cv2.resize(region, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA) if factor < 1 else region
-        smooth = cv2.bilateralFilter(small, d=7, sigmaColor=30+90*skin_strength,
-                                     sigmaSpace=4+12*skin_strength)
-        if skin_strength > .45:
-            extra = (skin_strength-.45)/.55
-            low = cv2.GaussianBlur(smooth,(0,0),max(1.,min(small.shape[:2])*(.018+.045*extra)))
-            smooth = cv2.addWeighted(smooth,1-extra,low,extra,0)
-        smoothed = cv2.resize(smooth,(w,h),interpolation=cv2.INTER_LINEAR).astype(np.float32)
-        blend = (mask * skin_strength)[:, :, None]
-        revised = revised * (1 - blend) + smoothed * blend
+        # Keep the native face geometry. A moderate-range bilateral filter
+        # removes small fluctuations without merging unrelated features.
+        # Never use the previous heavily downscaled Gaussian face layer.
+        smooth=cv2.bilateralFilter(region,9,16+18*skin_strength,3+5*skin_strength)
+        if skin_strength>.65:
+            extra=(skin_strength-.65)/.35
+            second=cv2.bilateralFilter(smooth,9,19,6)
+            smooth=cv2.addWeighted(smooth,1-extra,second,extra,0)
+        # Bound local pixel changes even at 100%; large dark/light features
+        # cannot disappear into the surrounding skin.
+        delta=np.clip(smooth.astype(np.float32)-original,-20.,20.)
+        revised += delta*(mask*skin_strength)[:,:,None]
     if tone_strength:
-        lab = cv2.cvtColor(np.clip(revised, 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB)
-        lum = lab[:, :, 0].astype(np.float32)
-        smooth_luma = cv2.GaussianBlur(lum, (0, 0), 2.0 + 10.0 * tone_strength)
-        blend_luma = mask * .48 * tone_strength
-        lab[:, :, 0] = np.clip(
-            lum * (1 - blend_luma) + smooth_luma * blend_luma, 0, 255
-        ).astype(np.uint8)
-        tonemapped = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR).astype(np.float32)
-        blend = (mask * tone_strength * .60)[:, :, None]
-        revised = revised * (1 - blend) + tonemapped * blend
-    frame[y:y+h, x:x+w] = np.clip(revised, 0, 255).astype(np.uint8)
+        lab=cv2.cvtColor(np.rint(np.clip(revised,0,255)).astype(np.uint8),cv2.COLOR_BGR2LAB)
+        lum=lab[:,:,0]
+        even=cv2.bilateralFilter(lum,9,12+8*tone_strength,4+4*tone_strength)
+        change=np.clip(even.astype(np.float32)-lum.astype(np.float32),-10.,10.)
+        new_lum=np.rint(np.clip(lum.astype(np.float32)+change,0,255)).astype(np.uint8)
+        updated=lab.copy()
+        updated[:,:,0]=new_lum
+        before_bgr=cv2.cvtColor(lab,cv2.COLOR_LAB2BGR).astype(np.float32)
+        after_bgr=cv2.cvtColor(updated,cv2.COLOR_LAB2BGR).astype(np.float32)
+        revised += np.clip(after_bgr-before_bgr,-12.,12.)*(mask*tone_strength*.6)[:,:,None]
+    revised=np.rint(np.clip(revised,0,255)).astype(np.uint8)
+    frame[y:y+h, x:x+w] = revised
     return frame
 
 

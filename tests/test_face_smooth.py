@@ -24,3 +24,21 @@ class FaceSmoothTests(unittest.TestCase):
         self.assertTrue(np.array_equal(original[:10],frame[:10]))
         self.assertTrue(np.array_equal(original[36:54,28:92],frame[36:54,28:92]))
         self.assertLess(float(frame[60:75,40:80].std(axis=(0,1)).mean()),float(original[60:75,40:80].std(axis=(0,1)).mean()))
+
+    def test_profile_features_and_silhouette(self):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest("OpenCV not installed")
+        frame=np.full((160,160,3),(90,135,180),np.uint8)
+        # Profile-like nose and off-centre mouth, dark background to the right.
+        frame[:,125:]=(15,18,22)
+        frame[70:87,98:124]=(40,65,90)
+        frame[104:111,94:123]=(35,45,105)
+        before=frame.copy()
+        beauty_face(frame,(15,15,125,125),cv2,np,1.0,1.0)
+        self.assertTrue(np.array_equal(before[:,125:],frame[:,125:]))
+        self.assertTrue(np.array_equal(before[108:111,94:123],frame[108:111,94:123]))
+        self.assertLessEqual(int(np.max(np.abs(frame[74:83,100:121].astype(int)-before[74:83,100:121].astype(int)))),4)
+        self.assertLessEqual(int(np.max(np.abs(frame.astype(int)-before.astype(int)))),28)
