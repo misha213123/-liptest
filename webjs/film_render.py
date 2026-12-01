@@ -281,6 +281,11 @@ def export_bitrate(profile, size):
     return round(EXPORT_BITRATES[profile] * (size / 1080) ** 2)
 
 
+def delivery_size_limit(kbps, duration):
+    """Allow audio, container overhead and 15% rate-control tolerance."""
+    return math.ceil((kbps+320)*1000*duration/8*1.15)
+
+
 def delivery_rate_args(kbps):
     return ["-b:v", f"{kbps}k", "-maxrate", f"{round(kbps*1.25)}k",
             "-bufsize", f"{kbps*2}k"]
@@ -892,7 +897,7 @@ def render(job: dict) -> dict:
     size = int(job.get("size") or 1080)
     if size not in (1080, 1440, 2160):
         raise ValueError("Допустимые размеры: 1080, 1440, 2160.")
-    bitrate_profile = str(job.get("export_bitrate") or "high")
+    bitrate_profile = str(job.get("export_bitrate") or "compact")
     delivery_kbps = export_bitrate(bitrate_profile, size)
     speed_mode = str(job.get("render_speed") or "turbo")
     fast = speed_mode == "fast" and not ai_enabled and not detail_requested
@@ -1420,6 +1425,34 @@ def render(job: dict) -> dict:
         raise RuntimeError("Итоговый FPS не соответствует настройкам.")
     if abs(finished["duration"] - duration) > .85:
         raise RuntimeError("Итоговый файл неполный: длительность не совпадает с выбранным отрезком.")
+    # Some delivery branches or encoder builds can overshoot the requested
+    # size. Re-encode only the already finished MP4, never repeat expensive
+    # motion interpolation, retouch, color, or subtitle generation.
+    size_limit=delivery_size_limit(delivery_kbps,duration)
+    if dest.stat().st_size>size_limit:
+        print(f"[export] Size {dest.stat().st_size/1e6:.1f} MB exceeds budget {size_limit/1e6:.1f} MB; correcting final encode only.",flush=True)
+        ui_phase("size","Ограничение размера готового MP4","CPU · H.264")
+        compacted=out/"final_size_checked.mp4"
+        try:
+            # ABR with a tight VBV cap; source already contains all effects.
+            command=[FFMPEG,"-hide_banner","-y","-nostdin","-i",str(dest),
+                     "-map","0:v:0","-map","0:a:0?","-c:v","libx264","-preset","fast",
+                     "-b:v",f"{delivery_kbps}k","-maxrate",f"{delivery_kbps}k",
+                     "-bufsize",f"{delivery_kbps}k","-pix_fmt","yuv420p",
+                     "-c:a","aac","-b:a","192k","-movflags","+faststart",str(compacted)]
+            encode_resilient(command,duration,progress_start=98,progress_span=1,timeout=10800)
+            checked=probe(compacted)
+            if ((checked["width"],checked["height"])!=expected_dimensions
+                    or abs(checked["fps"]-finished["fps"])>.1
+                    or abs(checked["duration"]-duration)>.85
+                    or compacted.stat().st_size>size_limit):
+                raise RuntimeError("Не удалось подтвердить размер или параметры сжатого MP4. Исходный результат сохранён.")
+            compacted.replace(dest)
+            finished=checked
+        finally:
+            compacted.unlink(missing_ok=True)
+        ui_phase("verify","Проверка и сохранение готового ролика")
+    print(f"[export] Final MP4: {dest.stat().st_size/1e6:.1f} MB; size budget {size_limit/1e6:.1f} MB.",flush=True)
     from film_exports import publish_final
     export_name = publish_final(dest, OUT / "film_exports", job, start, end)
     (out / "export_name.txt").write_text(export_name, encoding="utf-8")
