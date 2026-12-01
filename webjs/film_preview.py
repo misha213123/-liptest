@@ -93,9 +93,10 @@ def render_preview(job: dict, output: Path) -> dict:
         h = max(2, int(round(w * by / bx / 2) * 2))
     detail_strength = float(job.get("ai_detail_strength", 100))
     neural_preview = job.get("ai_detail_preview", False) is True and detail_strength > 0
+    delivery_w, delivery_h = w, h
     if neural_preview:
         w, h = ai_source_dimensions(crop_w, crop_h)
-    base_filters = [f"crop={crop_w}:{crop_h}:{x}:{y}", f"scale={w}:{h}:flags=lanczos"]
+    base_filters = [f"crop={crop_w}:{crop_h}:{x}:{y}", f"scale={delivery_w}:{delivery_h}:flags=lanczos"]
     scale_graph = scaling_filter(job,w,h)
     if scale_graph.startswith("libplacebo="):
         if neural_preview:
@@ -109,6 +110,13 @@ def render_preview(job: dict, output: Path) -> dict:
     enhanced_filters[1:1]=vivid_cleanup_filters(job, preview=True)
     enhanced_filters.extend(pro_filters(job))
     enhanced_filters.extend(vivid_filters(job))
+    post_ai_filters = []
+    if neural_preview:
+        # Clean and resize the native crop before inference; grade and sharpen
+        # at delivery size after inference to avoid magnifying sharpness halos.
+        split = enhanced_filters.index(scale_graph) + 1
+        post_ai_filters = enhanced_filters[split:]
+        enhanced_filters = enhanced_filters[:split]
     output.parent.mkdir(parents=True, exist_ok=True)
     before = output.with_name(output.stem + "_before.jpg")
     beauty = {"enabled": False, "faces": 0}
@@ -132,7 +140,7 @@ def render_preview(job: dict, output: Path) -> dict:
     if neural_preview:
         # Show the AI result at the actual 1080p export dimensions instead
         # of throwing away restored detail by shrinking to the source size.
-        w, h = bx + bx % 2, by + by % 2
+        w, h = delivery_w, delivery_h
         restore_preview_frame(
             output, FFMPEG, w, h,
             model=str(job.get("ai_detail_model") or "realesrgan-x4plus"),
@@ -140,6 +148,15 @@ def render_preview(job: dict, output: Path) -> dict:
             strength=float(job.get("ai_detail_strength", 100)),
             speed=str(job.get("ai_detail_speed") or "balanced"),
         )
+        if post_ai_filters:
+            graded = output.with_name(output.stem + "_graded.jpg")
+            try:
+                run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
+                     "-i", str(output), "-vf", ",".join(post_ai_filters),
+                     "-frames:v", "1", "-q:v", "1", str(graded)], timeout=75)
+                graded.replace(output)
+            finally:
+                graded.unlink(missing_ok=True)
     if blur_enabled:
         canvas_w, canvas_h = blur_canvas_dimensions(canvas_ratio, 1080)
         for filename in (before, output):
