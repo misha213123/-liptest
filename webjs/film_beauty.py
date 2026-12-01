@@ -262,6 +262,10 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
     light=ycrcb[:,:,0].astype(np.float32)
     skin=np.clip((cr-109)/12,0,1)*np.clip((204-cr)/17,0,1)*np.clip((cb-57)/16,0,1)*np.clip((164-cb)/16,0,1)
     skin*=np.clip((light-18)/20,0,1)
+    # Protect dark structural features relative to the face's own lighting.
+    # This still permits retouch on skin in a uniformly dark scene.
+    median=float(np.median(light[ellipse>0]))
+    skin*=np.clip((light-.52*median)/max(8.,.23*median),0,1)
     inner_skin = cv2.erode(skin, np.ones((3,3), np.uint8))
     mask = ellipse.astype(np.float32)/255.0 * inner_skin
     feather = max(1.0, min(w,h)*.022)
