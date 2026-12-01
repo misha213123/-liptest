@@ -271,7 +271,7 @@ def encode_resilient(command, duration, **kwargs):
         return encode_with_progress(stable, duration, **kwargs)
 
 
-EXPORT_BITRATES = {"compact": 8000, "high": 12000, "ultra": 20000}
+EXPORT_BITRATES = {"compact": 8000, "high": 12000, "detail": 16000, "ultra": 20000}
 
 
 def export_bitrate(profile, size):
