@@ -85,7 +85,7 @@ def cinematic_job(job,source,start,end,top=0,bottom=0):
             cap.release()
         if medians:
             darkness=max(0,min(1,(112-float(np.median(medians)))/90))
-    except (ImportError,RuntimeError,ValueError,OSError) as exc:
+    except Exception as exc:
         print("[cinematic] Exposure sampling unavailable: "+str(exc)[:180],flush=True)
     lift=c["exposure"]/100
     hdr=c["hdr"]/100
