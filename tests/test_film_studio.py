@@ -708,6 +708,16 @@ class FilmSmoothVividPresetTests(unittest.TestCase):
         self.assertIn("saturation=1.290", filters)
         self.assertIn("contrast=1.190", filters)
 
+    def test_turbo_rife_multiplier(self):
+        from film_render import turbo_rife_multiplier
+        self.assertEqual(turbo_rife_multiplier(25, 60), 4)
+        self.assertEqual(turbo_rife_multiplier(30, 60), 2)
+        self.assertEqual(turbo_rife_multiplier(29.97, 60), 2)
+        self.assertEqual(turbo_rife_multiplier(60, 60), 1)
+        self.assertEqual(turbo_rife_multiplier(120, 60), 1)
+        self.assertEqual(turbo_rife_multiplier(10, 60), 1)
+        self.assertEqual(turbo_rife_multiplier(0, 60), 1)
+
     def test_true_motion_compensation_not_frame_duplication(self):
         from film_render import optical_motion_filter
         result = optical_motion_filter(30, 60, True)
