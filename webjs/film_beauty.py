@@ -15,6 +15,8 @@ import subprocess
 from pathlib import Path
 
 from film_runtime import face_detector, optional_profile_detector
+from film_render_status import metrics as ui_metrics
+import time
 
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
@@ -349,6 +351,8 @@ def process_clip(
             )
             total = max(1, int(math.ceil(duration * fps)))
             last_report = -1
+            metric_started=time.monotonic()
+            last_metric=metric_started
             while True:
                 raw = _read_frame(decoder_proc.stdout, frame_bytes)
                 if not raw:
@@ -360,6 +364,11 @@ def process_clip(
                 cleaned = processor.process(frame)
                 encoder_proc.stdin.write(cleaned.tobytes())
                 frames += 1
+                now=time.monotonic()
+                if now-last_metric>=1.0 or frames>=total:
+                    elapsed=now-metric_started
+                    ui_metrics(frames,total,elapsed,unit="frames",fps=frames/max(.001,elapsed))
+                    last_metric=now
                 fraction = int(100 * frames / total)
                 if fraction // 10 > last_report // 10:
                     last_report = fraction

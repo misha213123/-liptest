@@ -15,6 +15,7 @@ import time
 import queue
 import threading
 from pathlib import Path
+from film_render_status import metrics as ui_metrics, attempt as ui_attempt
 
 SUBPROCESS_FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 MODELS = {
@@ -407,6 +408,7 @@ def run_steps(
         last_activity_at = started
         last_output_bytes = 0
         last_actual_percent = -1.0
+        ui_attempt("GPU · Vulkan · "+label)
         confirmed_frames = 0
         total_frames = 0
         last_diagnostic = ""
@@ -460,6 +462,9 @@ def run_steps(
                         f"{last_diagnostic[-240:]}",
                         flush=True,
                     )
+                    if total_frames>0:
+                        ui_metrics(confirmed_frames,total_frames,now-started,unit="frames",
+                                   fps=confirmed_frames/max(.001,now-started))
                     last_heartbeat = now
                 try:
                     raw = messages.get(timeout=0.5)

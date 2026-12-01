@@ -1,0 +1,22 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+test('phase durations, retry reset and real progress',()=>{
+  const code=fs.readFileSync(path.join(__dirname,'../webjs/server.js'),'utf8');
+  const start=code.indexOf('function applyFilmTelemetry(');
+  const end=code.indexOf('\nfunction parseOverall(',start);
+  const context={};vm.runInNewContext(code.slice(start,end)+'\nthis.apply=applyFilmTelemetry;',context);
+  const state={phases:[],metrics:null};
+  context.apply(state,{kind:'phase',key:'motion',title:'Интерполяция'},1000);
+  context.apply(state,{kind:'attempt',device:'CPU'},1100);
+  context.apply(state,{kind:'metrics',done:20,total:100,elapsed:10,unit:'seconds'},11100);
+  assert.equal(state.metrics.done,20);
+  context.apply(state,{kind:'attempt',device:'CPU'},12000);
+  assert.equal(state.metrics,null);
+  assert.equal(state.phases[0].attempts,2);
+  context.apply(state,{kind:'phase',key:'export',title:'Экспорт'},25000);
+  assert.equal(state.phases[0].end_ms,25000);
+  assert.equal(state.phases[1].start_ms,25000);
+});

@@ -51,6 +51,7 @@ from film_beauty import (
 from film_ai_detail import restore_clip as run_neural_detail_restore
 from film_ai_detail import require_binary as require_neural_detail_restore
 from film_ai_detail import MODELS as AI_DETAIL_MODELS, ai_source_dimensions, speed_jobs
+from film_render_status import phase as ui_phase, attempt as ui_attempt, metrics as ui_metrics, event as ui_event
 
 OUT = ROOT / "output"
 INPUT_DIR = OUT / "film_inputs"
@@ -79,6 +80,8 @@ def run(command, timeout=7200):
 def encode_with_progress(command: list[str], duration: float, timeout: int = 10800, progress_start: int = 62, progress_span: int = 36, stage: str = "Кодирую итоговый MP4"):
     """Keep the UI updated during long 4K/optical-flow encodes."""
     command = gpu_command(command)
+    device="NVIDIA NVENC + CPU-фильтры" if "h264_nvenc" in command else "CPU"
+    ui_attempt(device)
     command = command[:1] + ["-progress", "pipe:1", "-nostats"] + command[1:]
     process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -90,6 +93,8 @@ def encode_with_progress(command: list[str], duration: float, timeout: int = 108
     lines = []
     diagnostic_lines = []
     last_percent = progress_start - 1
+    last_metric=0.0
+    frame_rate=None
     try:
         for line in process.stdout:
             line = line.strip()
@@ -104,10 +109,19 @@ def encode_with_progress(command: list[str], duration: float, timeout: int = 108
                 # frequent machine-readable progress records.
                 if not re.match(r"^[a-zA-Z_0-9]+=.*$", line):
                     print("[ffmpeg] " + line, flush=True)
+            if line.startswith("fps="):
+                try:
+                    frame_rate=float(line.split("=",1)[1])
+                except ValueError:
+                    frame_rate=None
             if line.startswith("out_time="):
                 raw = line[len("out_time="):]
                 try:
                     current = sec(raw)
+                    now=time.monotonic()
+                    if now-last_metric>=1.0 or current>=duration:
+                        ui_metrics(current,duration,now-started,fps=frame_rate)
+                        last_metric=now
                     pct = min(progress_start + progress_span, progress_start + int(current / max(1, duration) * progress_span))
                     if pct > last_percent:
                         progress(stage, pct)
@@ -776,6 +790,7 @@ def ai_detail_finish_filters(source_fps: float, requested_fps: float | None,
 
 
 def render(job: dict) -> dict:
+    ui_phase("source","Подготовка исходного видео")
     job = video2x_only_settings(job)
     if bool(job.get("captions", True)):
         engine = str(job.get("speech_engine") or "local").lower()
@@ -889,6 +904,10 @@ def render(job: dict) -> dict:
     duration = end-start
     progress("Получен исходник " + str(iw) + "x" + str(ih), 16)
 
+    ui_event("config",duration=duration,width=canvas_w if blur_enabled else target_w,
+             height=canvas_h if blur_enabled else target_h,fps=fps_choice if fps_choice!="source" else metadata["fps"],
+             mode=speed_mode)
+    ui_phase("framing","Кадрирование и отслеживание лиц","CPU")
     face_tracking = bool(job.get("face_tracking", True))
     progress("Отслеживаю лица и выравниваю кадр", 19)
     centres = _track_centres(
@@ -954,6 +973,7 @@ def render(job: dict) -> dict:
         vf.append(f"fps={int(fps)}")
     caption_count = 0
     if bool(job.get("captions", True)):
+        ui_phase("captions","Подготовка субтитров")
         ass, caption_count = _make_subtitles(
             source, start, end, out,
             canvas_w if blur_enabled else (target_w if detail_requested else render_w),
@@ -984,6 +1004,7 @@ def render(job: dict) -> dict:
     beauty_stats = {}
     beauty_source = out / "beauty_source.mp4"
     if beauty_enabled:
+        ui_phase("beauty","Ретушь лиц и сглаживание кожи","CPU · OpenCV")
         beauty_started=time.monotonic()
         beauty_source, beauty_stats = beauty_process_clip(
             source, beauty_source, FFMPEG, start, duration,
@@ -1031,6 +1052,7 @@ def render(job: dict) -> dict:
                 "-c:v", "ffv1", "-level", "3", "-slices", "4",
                 "-threads:v", "4" if turbo else "2", str(motion_temp),
             ]
+            ui_phase("motion","Интерполяция движения","CPU")
             motion_started=time.monotonic()
             progress(f"Этап 1/2: плавность {int(fps)} FPS на исходном разрешении", 62)
             try:
@@ -1046,6 +1068,7 @@ def render(job: dict) -> dict:
                 first_cmd[first_cmd.index("-vf") + 1] = ",".join(first_filters)
                 encode_resilient(first_cmd, duration, progress_start=62, progress_span=17, stage="Этап 1/2: интерполяция движения")
             print(f"[timing] Native motion interpolation: {time.monotonic()-motion_started:.1f} s",flush=True)
+            ui_phase("export","Цвет, субтитры и кодирование MP4")
             final_started=time.monotonic()
             progress("Этап 2/2: апскейл, цвет и субтитры", 79)
             final_filters = vf[split+1:]
@@ -1065,6 +1088,8 @@ def render(job: dict) -> dict:
                                stage="Этап 2/2: цвет, субтитры и MP4")
             print(f"[timing] Final export: {time.monotonic()-final_started:.1f} s",flush=True)
         else:
+            ui_phase("prepare" if ai_enabled or detail_requested else "export",
+                     "Подготовка видео для нейросети" if ai_enabled or detail_requested else "Обработка изображения и кодирование MP4")
             final_started=time.monotonic()
             encode_accelerated(
                 cmd, duration, turbo=turbo, timeout=10800, progress_start=62,
@@ -1080,6 +1105,7 @@ def render(job: dict) -> dict:
     detail_warning = ""
     detail_succeeded = False
     if ai_enabled:
+        ui_phase("ai","Улучшение качества Video2X","GPU · Vulkan")
         progress("Запускаю Video2X (на видеокарте Vulkan)", 72)
         enhanced = prepared
         try:
@@ -1128,6 +1154,7 @@ def render(job: dict) -> dict:
         if caption_count and not blur_enabled:
             final_filters.append(_ass_filter(ass))
         if final_filters or job.get("video2x_only") is True:
+            ui_phase("export","Финальный экспорт MP4")
             progress("Финальный экспорт MP4", 90)
             normalize_cmd = [
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-i", str(enhanced),
@@ -1163,6 +1190,7 @@ def render(job: dict) -> dict:
             "AI -> motion interpolation -> subtitles.",
             flush=True,
         )
+        ui_phase("ai","Нейросетевое восстановление деталей","GPU · Vulkan")
         progress("AI Detail Restore: восстанавливаю исходные кадры нейросетью", 72)
         processed = prepared
         try:
@@ -1200,6 +1228,7 @@ def render(job: dict) -> dict:
                 flush=True,
             )
 
+        ui_phase("export","Финальный экспорт MP4")
         progress("Собираю финальный MP4: плавность, звук, чёткие субтитры", 90)
         finish_command = [
             FFMPEG, "-hide_banner", "-y", "-nostdin",
@@ -1221,6 +1250,7 @@ def render(job: dict) -> dict:
     if blur_enabled and not compose_inline:
         needs_canvas = (finished["width"], finished["height"]) != (canvas_w, canvas_h)
         if needs_canvas or caption_count:
+            ui_phase("canvas","Размытый фон и оформление")
             progress("Заполняю поля размытым видео", 98)
             canvas_output = out / "film_canvas.mp4"
             graph = blur_canvas_filter(finished["width"], finished["height"], canvas_w, canvas_h,
@@ -1234,6 +1264,7 @@ def render(job: dict) -> dict:
             ], duration, turbo=turbo, progress_start=98, progress_span=1)
             canvas_output.replace(dest)
             finished = probe(dest)
+    ui_phase("verify","Проверка и сохранение готового ролика")
     expected_dimensions = (canvas_w, canvas_h) if blur_enabled else (target_w, target_h)
     if (finished["width"], finished["height"]) != expected_dimensions:
         raise RuntimeError("Итоговое разрешение не соответствует выбранному формату.")

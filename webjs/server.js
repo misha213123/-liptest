@@ -488,6 +488,42 @@ function tailFile(fp, max = 12000) {
 
 // Ekstrak persen progres terakhir dari log (format: "... (overall: 42.5%)")
 // Cocok untuk clip_progress (process/render) maupun [progress] (create/refind).
+// Render dashboard uses structured telemetry, never guesses completed stages
+// from the old weighted overall percentage. All timestamps are server-monotonic.
+function attachFilmTelemetry(job){
+  job.telemetry={phases:[],config:null,metrics:null,attempts:0};
+  let pending=Buffer.alloc(0);
+  job.proc.stdout.on('data',chunk=>{
+    pending=Buffer.concat([pending,Buffer.from(chunk)]);
+    let pos;
+    while((pos=pending.indexOf(10))>=0){
+      const line=pending.subarray(0,pos).toString('utf8').trim();pending=pending.subarray(pos+1);
+      if(!line.startsWith('[render-ui] '))continue;
+      try{applyFilmTelemetry(job.telemetry,JSON.parse(line.slice(12)),filmRenderElapsedMs(job));}catch{}
+    }
+    if(pending.length>65536)pending=Buffer.alloc(0);
+  });
+}
+function applyFilmTelemetry(state,e,ms){
+  if(!e||typeof e!=='object')return;
+  const current=state.phases[state.phases.length-1];
+  if(e.kind==='phase'){
+    if(typeof e.key!=='string'||typeof e.title!=='string'||state.phases.length>=40)return;
+    if(current)current.end_ms=ms;
+    state.phases.push({key:e.key,title:e.title.slice(0,160),device:String(e.device||'').slice(0,100),start_ms:ms,end_ms:null,attempts:0});
+    state.metrics=null;
+  }else if(e.kind==='config'){
+    state.config={duration:e.duration,width:e.width,height:e.height,fps:e.fps,mode:e.mode};
+  }else if(e.kind==='attempt'&&current){
+    current.device=String(e.device||'').slice(0,100);current.attempts++;
+    state.metrics=null;
+  }else if(e.kind==='metrics'&&current){
+    if(![e.done,e.total,e.elapsed].every(Number.isFinite)||e.total<=0||e.done<0||e.elapsed<0||!['seconds','frames'].includes(e.unit))return;
+    state.metrics={done:Math.min(e.done,e.total),total:e.total,elapsed:e.elapsed,unit:e.unit,
+      fps:Number.isFinite(e.fps)&&e.fps>=0?e.fps:null,received_ms:ms};
+  }
+}
+
 function parseOverall(logText) {
   if (!logText) return null;
   let m, last = null;
@@ -2090,6 +2126,7 @@ except Exception as e:
         proc.stdout.pipe(out, { end: false }); proc.stderr.pipe(out, { end: false });
         const job = { proc, code: undefined, startedAt: Date.now(), startedMono: process.hrtime.bigint(), logPath, resultFile, id };
         FILM_RENDER_JOB = job;
+        attachFilmTelemetry(job);
         proc.on('error', err => {
           job.elapsedMs = filmRenderElapsedMs(job);
           job.finishedAt = Date.now();
@@ -2156,6 +2193,7 @@ except Exception as e:
         prepared_url: preparedReady ? '/video/film/' + job.id + '/film_prepared.mp4' : null,
         id: job ? job.id : null,
         elapsed_ms: filmRenderElapsedMs(job),
+        telemetry: job?.telemetry || null,
         running: !!(job && job.code === undefined),
         code: job ? job.code : null,
         progress: parseOverall(log),

@@ -129,7 +129,29 @@
     .render-clock strong,.clip-render-clock{font-variant-numeric:tabular-nums;font-weight:600}
     .render-clock strong{font-size:19px;color:#ffb36b}
     .clip-render-clock{grid-column:1/-1;font-size:12px;color:#ffc18a}
-    #renderElapsed[hidden]{display:none}
+    #renderElapsed[hidden],#renderDashboard[hidden]{display:none}
+    .render-dashboard{border:1px solid #69442f;border-radius:14px;background:linear-gradient(145deg,#2c211e,#211b20);padding:16px;margin:12px 0}
+    .render-dashboard-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+    .render-dashboard-head h3{margin:0;color:#ffe0c5;font-size:17px}
+    .render-live{font-size:11px;color:#ffbb83;text-transform:uppercase;letter-spacing:.08em}
+    .render-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+    .render-metric{background:#19171b;border:1px solid #49352d;border-radius:9px;padding:10px;min-width:0}
+    .render-metric small{display:block;color:#c7ac9a;font-size:11px;margin-bottom:6px}
+    .render-metric strong{display:block;color:#ffbd83;font-size:18px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .render-step-progress{height:8px;border-radius:20px;overflow:hidden;background:#4b352a;margin:8px 0}
+    .render-step-progress>div{height:100%;width:0;background:linear-gradient(90deg,#c66423,#ffaf62);transition:width .25s}
+    .render-stage-list{display:grid;gap:6px;margin-top:12px}
+    .render-stage{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:9px;padding:9px;border:1px solid #4b3830;border-radius:9px;background:#1e1a1d}
+    .render-stage[data-state=active]{border-color:#d98947;background:#35251e}
+    .render-stage[data-state=done]{border-color:#385244}
+    .render-stage[data-state=failed]{border-color:#b85a4e}
+    .render-stage-icon{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#443024;color:#ffc18a;font-weight:700}
+    .render-stage[data-state=done] .render-stage-icon{background:#253e32;color:#9be2ae}
+    .render-stage[data-state=failed] .render-stage-icon{background:#522e2b;color:#ffaaa0}
+    .render-stage-name{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+    .render-stage-sub{display:block;color:#bbab9f;font-size:11px;margin-top:3px}
+    .render-stage-time{font-size:12px;color:#e5c4aa;font-variant-numeric:tabular-nums}
+    @media(max-width:700px){.render-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
     .batch-entry a{color:#ffc18a}
     .moment-select{display:flex;align-items:center;gap:8px;margin:9px 0}
     @media(min-width:1000px){.studio-main>section[data-studio-panel]{max-height:calc(100vh - 185px);overflow:auto;scrollbar-width:thin}}
@@ -629,7 +651,20 @@
         <p class="hint">Очередь рендерится последовательно. Не закрывай вкладку; остановка прекращает текущий и последующие клипы.</p>
         <div id="renderStatus" class="status muted" role="status"></div>
         <progress id="renderProgress" max="100" value="0" hidden></progress>
-        <details class="render-details"><summary>Журнал рендера</summary><pre id="renderLog" hidden></pre></details>
+        <div id="renderDashboard" class="render-dashboard" hidden>
+          <div class="render-dashboard-head"><h3>Ход обработки</h3><span class="render-live" id="renderLive">● Запуск</span></div>
+          <div id="renderConfig" class="hint">Подготовка проекта</div>
+          <div class="render-metrics">
+            <div class="render-metric"><small>Этап обработан</small><strong id="renderProcessed">—</strong></div>
+            <div class="render-metric"><small>Скорость обработки</small><strong id="renderRate">—</strong></div>
+            <div class="render-metric"><small>До конца этапа ≈</small><strong id="renderEta">—</strong></div>
+          </div>
+          <div class="render-step-progress" id="renderStepBar" role="progressbar" aria-label="Прогресс текущего этапа" aria-valuemin="0" aria-valuemax="100"><div id="renderStepFill"></div></div>
+          <div id="renderActivity" class="hint" role="status">Ожидаю данные движка…</div>
+          <div class="render-stage-list" id="renderStageList"></div>
+          <p class="hint">Время до конца — оценка только текущего этапа по фактической скорости, не всей очереди.</p>
+        </div>
+        <details class="render-details"><summary>Технический журнал FFmpeg · для диагностики</summary><pre id="renderLog" hidden></pre></details>
       </section>
     </main>
 
@@ -1761,11 +1796,48 @@ function setLatestResult(result){
   $('showResultBtn').disabled=false;
   $('download').href=result.download_url;$('download').download=result.export_name||'final.mp4';$('download').hidden=false;
 }
+function renderDashboard(state,payload){
+  const telemetry=state?.telemetry,ms=Number(state?.elapsed_ms)||0,steps=telemetry?.phases||[];
+  const current=steps[steps.length-1],m=telemetry?.metrics,c=telemetry?.config;
+  const finished=!!state&&!state.running,ok=finished&&state.result?.ok;
+  $('renderDashboard').hidden=false;
+  $('renderLive').textContent=finished?(ok?'✓ Готово':'■ Остановлено / ошибка'):'● '+(current?'Обработка':'Запуск');
+  $('renderConfig').textContent=(c?c.width+'×'+c.height+' · '+c.fps+' FPS · ': '')+
+    Math.round(c?.duration??(payload.end-payload.start))+' сек · '+({fast:'Максимальная скорость',turbo:'Турбо',quality:'Максимальное качество'})[c?.mode||payload.render_speed];
+  const fresh=m&&!finished&&ms-m.received_ms<15000;
+  const ratio=m&&m.total>0?Math.min(1,m.done/m.total):null;
+  $('renderProcessed').textContent=ratio==null?'—':Math.floor(ratio*100)+'%';
+  $('renderRate').textContent=fresh?(m.unit==='frames'?(m.fps==null?'—':m.fps.toFixed(1)+' кадр/с'):(m.elapsed>0?(m.done/m.elapsed).toFixed(2)+'×':'—')):'—';
+  const eta=fresh&&m.done>0&&m.elapsed>=3?Math.max(0,(m.total-m.done)*m.elapsed/m.done):null;
+  $('renderEta').textContent=eta==null?'—':formatRenderElapsed(eta*1000);
+  $('renderStepFill').style.width=(ok?100:ratio==null?0:ratio*100)+'%';
+  if(ratio!=null||ok)$('renderStepBar').setAttribute('aria-valuenow',String(ok?100:Math.floor(ratio*100)));else $('renderStepBar').removeAttribute('aria-valuenow');
+  let detail=current?current.title:'Подготовка задачи…';
+  if(m)detail+=' · '+(m.unit==='frames'?Math.round(m.done)+' / '+Math.round(m.total)+' кадров':m.done.toFixed(1)+' / '+m.total.toFixed(1)+' сек видео');
+  if(!finished&&m&&!fresh)detail+=' · новых измерений пока нет';
+  if(finished)detail=ok?'Готовый MP4 сохранён':String(state.result?.error||'Обработка остановлена').slice(0,240);
+  $('renderActivity').textContent=detail;
+  const list=$('renderStageList');list.replaceChildren();
+  steps.forEach((step,i)=>{
+    const done=step.end_ms!=null||(i===steps.length-1&&ok);
+    const failed=finished&&!ok&&!done;
+    const row=document.createElement('div');row.className='render-stage';row.dataset.state=done?'done':failed?'failed':'active';
+    const icon=document.createElement('span');icon.className='render-stage-icon';icon.textContent=done?'✓':failed?'!':String(i+1);
+    const body=document.createElement('div'),title=document.createElement('span'),sub=document.createElement('small');
+    title.className='render-stage-name';title.textContent=step.title;sub.className='render-stage-sub';
+    sub.textContent=(done?'Завершено':failed?'Не завершено':'Выполняется')+(step.device?' · '+step.device:'')+(step.attempts>1?' · попытка '+step.attempts:'');
+    body.append(title,sub);
+    const clock=document.createElement('span');clock.className='render-stage-time';clock.textContent=formatRenderElapsed(Math.max(0,(step.end_ms??ms)-step.start_ms));
+    row.append(icon,body,clock);list.append(row);
+  });
+}
+
 async function renderOne(payload,entry,index,total){
   busy=true;preparedPreviewShown=false;
   $('cancelFilmBtn').disabled=false;
   $('renderProgress').hidden=false;$('renderLog').hidden=false;$('renderProgress').value=0;
   updateRenderClock(entry,index,total,0);
+  renderDashboard(null,payload);
   status('renderStatus','Запуск клипа '+index+' из '+total+'...');
   const r=await fetch('/api/film/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'Ошибка запуска');
@@ -1776,7 +1848,8 @@ async function renderOne(payload,entry,index,total){
     const state=await response.json();if(!response.ok)throw new Error(state.error||'Ошибка статуса');
     if(state.id!==j.id)throw new Error('Получен статус другой задачи.');
     updateRenderClock(entry,index,total,state.elapsed_ms,!state.running);
-    $('renderLog').textContent=state.log||'';
+    $('renderLog').textContent=(state.log||'').split('\n').filter(line=>!line.startsWith('[render-ui] ')).join('\n');
+    renderDashboard(state,payload);
     const pct=Math.max(0,Math.min(100,Number(state.progress)||0));
     $('renderProgress').value=((index-1)*100+pct)/total;
     entry.progress.value=pct;
