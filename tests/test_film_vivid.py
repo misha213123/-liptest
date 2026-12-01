@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"webjs"))
-from film_vivid import validate,grade_rgb,skin_weight,cube,vivid_filters,cinematic_values,cinematic_job
+from film_vivid import (validate,grade_rgb,skin_weight,cube,vivid_filters,cinematic_values,cinematic_job,
+                        adaptive_job,adaptive_gamma,exposure_curve,exposure_at,exposure_expression,select_exposure_frame)
 
 class VividTests(unittest.TestCase):
     def test_disabled(self):
@@ -47,6 +48,30 @@ class VividTests(unittest.TestCase):
         self.assertEqual(grade_rgb((0,0,0),c),(0,0,0))
         self.assertLess(grade_rgb((.2,.2,.2),c)[0],.2)
         self.assertGreater(grade_rgb((.7,.7,.7),c)[0],.7)
+
+    def test_adaptive_dark_and_light(self):
+        samples=[[1,45,95,False],[3,48,100,False],[5,150,235,True],[7,155,240,False]]
+        curve=exposure_curve(samples,75)
+        self.assertGreater(curve[0][1],1.3)
+        self.assertEqual(curve[2][1],1.)
+        self.assertEqual(exposure_at(curve,4.1),1.)
+        self.assertGreater(exposure_at(curve,3.9),1.3)
+        self.assertEqual(adaptive_gamma(0,0,100),1.)
+        self.assertEqual(adaptive_gamma(40,100,0),1.)
+        self.assertLess(select_exposure_frame(samples,"dark"),select_exposure_frame(samples,"light"))
+        self.assertIn("if(lt(t,",exposure_expression(curve))
+
+    def test_adaptive_opt_in_and_manual_controls(self):
+        manual=validate({"brightness":2,"contrast":125,"sharpness":90})
+        job={"vivid_enabled":True,"cinematic_enabled":True,"vivid_values":manual}
+        self.assertIs(adaptive_job(job,None,0,10),job)
+        enabled={**job,"adaptive_ultra_hdr":True,"adaptive_hdr_strength":75}
+        self.assertIs(cinematic_job(enabled,None,0,10),enabled)
+        samples=[[1,40,90,False],[5,150,235,True]]
+        preview=adaptive_job(enabled,None,0,10,frame_time=1,samples=samples)
+        self.assertGreater(float(preview["_adaptive_gamma"]),1.3)
+        self.assertEqual(preview["vivid_values"],manual)
+        self.assertNotIn("_adaptive_gamma",enabled)
 
     def test_cube(self):
         self.assertEqual(len(cube(validate({}),2).splitlines()),12)
