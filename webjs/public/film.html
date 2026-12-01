@@ -589,10 +589,14 @@
             <div><label for="vividTemperature">Температура <strong id="vividTemperatureVal">0</strong></label><input id="vividTemperature" type="range" min="-100" max="100" step="1" value="0"></div>
             <div><label for="vividTint">Tint · зелёный / пурпурный <strong id="vividTintVal">0</strong></label><input id="vividTint" type="range" min="-100" max="100" step="1" value="0"></div>
             <div><label for="vividClarity">Микроконтраст <strong id="vividClarityVal">15</strong></label><input id="vividClarity" type="range" min="0" max="100" step="1" value="15"></div>
-            <div><label for="vividSharp">Резкость <strong id="vividSharpVal">15</strong></label><input id="vividSharp" type="range" min="0" max="100" step="1" value="15"></div>
+            <div><label for="vividSharp">Резкость <strong id="vividSharpVal">25</strong></label><input id="vividSharp" type="range" min="0" max="100" step="1" value="25"></div>
+            <div><label for="vividDenoise">Шумоподавление <strong id="vividDenoiseVal">25</strong></label><input id="vividDenoise" type="range" min="0" max="100" step="1" value="25"></div>
+            <div><label for="vividChromaNoise">Цветной шум <strong id="vividChromaNoiseVal">35</strong></label><input id="vividChromaNoise" type="range" min="0" max="100" step="1" value="35"></div>
+            <div><label for="vividDeblock">Артефакты сжатия <strong id="vividDeblockVal">15</strong></label><input id="vividDeblock" type="range" min="0" max="100" step="1" value="15"></div>
+            <div><label for="vividProtect">Защита мелких деталей <strong id="vividProtectVal">65</strong></label><input id="vividProtect" type="range" min="0" max="100" step="1" value="65"></div>
           </div>
           <div class="grid2" style="margin-top:12px"><button type="button" class="secondary" id="vividReset">Сбросить Vivid 8K</button><button type="button" class="secondary" id="vividNeutral">Нейтральные цвета</button></div>
-          <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть в миниатюре не запускается. Резкость и микроконтраст по умолчанию мягкие, чтобы не перешарпить AI-детали.</p>
+          <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть в миниатюре не запускается. Шум и артефакты убираются на исходном разрешении до апскейла. Защита деталей уменьшает пространственное сглаживание; это не нейросеть. Миниатюра показывает пространственную очистку, межкадровая работает только при рендере. Для отключения всех новых эффектов поставь шум, цветной шум и артефакты в 0%.</p>
         </div>
       </section>
       <section class="card studio-actions" aria-label="Рендер и очередь" id="renderStudio">
@@ -910,8 +914,8 @@ function updateSize(){
   $(id).onchange=()=>{updateSize();if(id==='ratio')scheduleFilmPreview()}
 });
 
-const vividControls={"vividBrightness":["Яркость",-20,25,4.5,0.5],"vividContrast":["Контраст",50,180,120,1],"vividSaturation":["Насыщенность",50,200,130,1],"vividGamma":["Гамма",60,160,109,1],"vividSkin":["Осветление оттенков кожи",0,40,12,1],"vividShadows":["Осветление теней",0,40,15,1],"vividHighlights":["Смягчение светов",0,40,20,1],"vividTemperature":["Температура",-100,100,0,1],"vividTint":["Tint · зелёный / пурпурный",-100,100,0,1],"vividClarity":["Микроконтраст",0,100,15,1],"vividSharp":["Резкость",0,100,15,1]};
-const vividKeys={"vividBrightness":"brightness","vividContrast":"contrast","vividSaturation":"saturation","vividGamma":"gamma","vividSkin":"skin","vividShadows":"shadows","vividHighlights":"highlights","vividTemperature":"temperature","vividTint":"tint","vividClarity":"clarity","vividSharp":"sharpness"};
+const vividControls={"vividBrightness":["Яркость",-20,25,4.5,0.5],"vividContrast":["Контраст",50,180,120,1],"vividSaturation":["Насыщенность",50,200,130,1],"vividGamma":["Гамма",60,160,109,1],"vividSkin":["Осветление оттенков кожи",0,40,12,1],"vividShadows":["Осветление теней",0,40,15,1],"vividHighlights":["Смягчение светов",0,40,20,1],"vividTemperature":["Температура",-100,100,0,1],"vividTint":["Tint · зелёный / пурпурный",-100,100,0,1],"vividClarity":["Микроконтраст",0,100,15,1],"vividSharp":["Резкость",0,100,25,1],"vividDenoise":["Шумоподавление",0,100,25,1],"vividChromaNoise":["Цветной шум",0,100,35,1],"vividDeblock":["Артефакты сжатия",0,100,15,1],"vividProtect":["Защита мелких деталей",0,100,65,1]};
+const vividKeys={"vividBrightness":"brightness","vividContrast":"contrast","vividSaturation":"saturation","vividGamma":"gamma","vividSkin":"skin","vividShadows":"shadows","vividHighlights":"highlights","vividTemperature":"temperature","vividTint":"tint","vividClarity":"clarity","vividSharp":"sharpness","vividDenoise":"denoise","vividChromaNoise":"chroma_noise","vividDeblock":"deblock","vividProtect":"detail_protect"};
 function refreshVivid(){
   for(const id of Object.keys(vividControls)){
     const value=Number($(id).value);

@@ -42,7 +42,7 @@ from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
 from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_pro_color import pro_filters
-from film_vivid import vivid_filters
+from film_vivid import vivid_filters, vivid_cleanup_filters
 from film_aniflow import scaling_filter, preflight as aniflow_preflight, gpu_command, uses_aniflow
 from film_beauty import (
     settings as beauty_settings, active as beauty_active,
@@ -863,6 +863,10 @@ def render(job: dict) -> dict:
     clean_hd = job.get("clean_hd") is True
     clean_pre, clean_post = clean_hd_filters(job) if clean_hd else ([], [])
     vf.extend(clean_pre)
+    cleanup=vivid_cleanup_filters(job)
+    vf.extend(cleanup)
+    if cleanup:
+        print('[vivid] Native crop cleanup: '+', '.join(cleanup),flush=True)
     if optical and not detail_requested and not video2x_native:
         vf.append(optical_motion_filter(metadata["fps"], fps, True, turbo))
         print(

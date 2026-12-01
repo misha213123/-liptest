@@ -12,7 +12,7 @@ from pathlib import Path
 from film_luts import atomic_write, filter_path
 
 CACHE=Path(__file__).resolve().parents[1]/"output"/"film_vivid"
-SPECS=json.loads(r'''{"brightness":[-20,25,4.5],"contrast":[50,180,120],"saturation":[50,200,130],"gamma":[60,160,109],"skin":[0,40,12],"shadows":[0,40,15],"highlights":[0,40,20],"temperature":[-100,100,0],"tint":[-100,100,0],"clarity":[0,100,15],"sharpness":[0,100,15]}''')
+SPECS=json.loads(r'''{"brightness":[-20,25,4.5],"contrast":[50,180,120],"saturation":[50,200,130],"gamma":[60,160,109],"skin":[0,40,12],"shadows":[0,40,15],"highlights":[0,40,20],"temperature":[-100,100,0],"tint":[-100,100,0],"clarity":[0,100,15],"sharpness":[0,100,25],"denoise":[0,100,25],"chroma_noise":[0,100,35],"deblock":[0,100,15],"detail_protect":[0,100,65]}''')
 
 
 def validate(values):
@@ -77,11 +77,40 @@ def cube(g,size=33):
     return ("\n".join(rows)+"\n").encode()
 
 
+def vivid_cleanup_filters(job, preview=False):
+    """Clean native crop before interpolation/upscale and before sharpening.
+    Protection scales the spatial strengths, not a learned detail mask.
+    Single-frame previews show spatial effects only.
+    """
+    if job.get("vivid_enabled") is not True:
+        return []
+    g=validate(job.get("vivid_values",{}))
+    result=[]
+    protect=1-.65*g["detail_protect"]/100
+    if g["deblock"]:
+        level=g["deblock"]/100*protect
+        # A weak block-edge filter with restrained detection thresholds.
+        result.append(f"deblock=filter=weak:block=8:alpha={.02+.14*level:.5f}:"
+                      f"beta={.01+.075*level:.5f}:gamma={.01+.075*level:.5f}:delta={.01+.075*level:.5f}")
+    if g["denoise"] or g["chroma_noise"]:
+        # Explicit tiny nonzero strengths prevent hqdn3d deriving defaults
+        # when only one channel is being cleaned.
+        ls=max(.001,5*g["denoise"]/100*protect)
+        cs=max(.001,6*g["chroma_noise"]/100)
+        lt=.001 if preview else max(.001,5*g["denoise"]/100)
+        ct=.001 if preview else max(.001,6*g["chroma_noise"]/100)
+        result.append(f"hqdn3d={ls:.4f}:{cs:.4f}:{lt:.4f}:{ct:.4f}")
+    return result
+
+
 def vivid_filters(job):
     if job.get("vivid_enabled") is not True:
         return []
     g=validate(job.get("vivid_values",{}))
-    key=hashlib.sha256(json.dumps(g,sort_keys=True).encode()).hexdigest()[:24]
+    # Cleanup and sharpness do not affect LUT generation or cache identity.
+    color_values={k:value for k,value in g.items()
+                  if k not in ("clarity","sharpness","denoise","chroma_noise","deblock","detail_protect")}
+    key=hashlib.sha256(json.dumps(color_values,sort_keys=True).encode()).hexdigest()[:24]
     target=CACHE/("vivid_v1_"+key+".cube")
     if not target.is_file():
         atomic_write(target,cube(g))
