@@ -897,7 +897,7 @@ def render(job: dict) -> dict:
     size = int(job.get("size") or 1080)
     if size not in (1080, 1440, 2160):
         raise ValueError("Допустимые размеры: 1080, 1440, 2160.")
-    bitrate_profile = str(job.get("export_bitrate") or "compact")
+    bitrate_profile = str(job.get("export_bitrate") or "high")
     delivery_kbps = export_bitrate(bitrate_profile, size)
     speed_mode = str(job.get("render_speed") or "turbo")
     fast = speed_mode == "fast" and not ai_enabled and not detail_requested
@@ -915,6 +915,9 @@ def render(job: dict) -> dict:
     canvas_ratio = str(job.get("canvas_ratio") or ratio)
     canvas_w, canvas_h = blur_canvas_dimensions(canvas_ratio, size) if blur_enabled else (target_w, target_h)
     top, bottom = source_borders(job, source, start, end, iw, ih)
+    if adaptive_enabled(job) and job.get("adaptive_hdr_export") is not True:
+        job={**job,"adaptive_ultra_hdr":False}
+        print("[color] Experimental Adaptive Ultra HDR is preview-only; exporting regular grade.",flush=True)
     job = cinematic_job(adapt_grade(job, source, start, end, top, bottom), source, start, end, top, bottom)
     if adaptive_enabled(job):
         ui_phase("adaptive", "Анализ освещения сцен · Adaptive HDR", "CPU")
