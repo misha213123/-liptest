@@ -974,6 +974,27 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr[:1100])
 
+    def test_ultra_detail_filter_graph(self):
+        import shutil
+        import subprocess
+        from film_filters import ultra_detail_filters
+        self.assertEqual(ultra_detail_filters({}),[])
+        self.assertEqual(ultra_detail_filters({"ultra_detail":True,"ultra_dodge":0,
+            "ultra_burn":0,"ultra_sharp":0}),[])
+        filters=ultra_detail_filters({"ultra_detail":True})
+        self.assertIn("blend=all_mode=dodge:all_opacity=0.650",filters[0])
+        self.assertIn("blend=all_mode=burn:all_opacity=0.310",filters[0])
+        self.assertEqual(filters[-1],"unsharp=5:5:0.459:5:5:0")
+        with self.assertRaises(ValueError):
+            ultra_detail_filters({"ultra_detail":True,"ultra_dodge":"nan"})
+        ffmpeg=shutil.which("ffmpeg")
+        if ffmpeg:
+            graph="scale=320:240,"+",".join(filters)+",format=yuv420p"
+            result=subprocess.run([ffmpeg,"-hide_banner","-loglevel","error",
+                "-filter_threads","2","-f","lavfi","-i","testsrc2=size=160x120:rate=25:duration=1",
+                "-vf",graph,"-frames:v","3","-f","null","-"],capture_output=True,text=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr)
+
     def test_aniflow_scaling_defaults_and_catalog(self):
         from film_aniflow import MODES, scaling_filter, gpu_command
         from film_luts import CATALOG

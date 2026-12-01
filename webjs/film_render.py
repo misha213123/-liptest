@@ -39,7 +39,7 @@ from film_openai import transcribe_openai, availability as openai_availability
 from film_openai_max import transcribe_max
 from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
-from film_filters import color_filters, clean_hd_filters, adapt_grade
+from film_filters import color_filters, clean_hd_filters, adapt_grade, ultra_detail_filters
 from film_aniflow import scaling_filter, preflight as aniflow_preflight, gpu_command, uses_aniflow
 from film_beauty import (
     settings as beauty_settings, active as beauty_active,
@@ -871,6 +871,12 @@ def render(job: dict) -> dict:
         print("[aniflow] "+str(job.get("aniflow_mode","off"))+" at "+str(render_w)+"x"+str(render_h),flush=True)
     vf += [scale_graph, "setsar=1"]
     vf.extend(clean_post if clean_hd else color_filters(job, ai_enabled=ai_enabled))
+    # Layered detail applies to the foreground only, before background
+    # composition or burned-in subtitles; never change frame timing.
+    detail_layers = ultra_detail_filters(job)
+    if detail_layers:
+        print("[ultra-detail] RGB Dodge/Burn and texture refinement enabled.", flush=True)
+        vf.extend(detail_layers)
     if fps_choice != "source" and rife_multiplier == 1 and not optical and not detail_requested:
         vf.append(f"fps={int(fps)}")
     caption_count = 0

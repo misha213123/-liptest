@@ -563,6 +563,18 @@
             <button type="button" class="color-option secondary" data-grade="dark_recovery" aria-pressed="false"><span class="grade-swatch" aria-hidden="true"></span><strong>Dark Scene Recovery</strong><small>Больше деталей в тёмных сценах</small></button>
           </div>
           <div class="grade-current" id="gradeCurrent">Ultra HDR Cinema · SDR</div>
+          <div class="card" style="margin:12px 0;padding:12px;border-color:#94613a;background:#32241e">
+            <h2>Ultra Detail · Dodge/Burn</h2>
+            <p class="hint">Экспериментальный аналог многослойной обработки из видеоурока: цветные световые контуры + мягкий чёрно-белый эскиз. Без API и дополнительных экспортов.</p>
+            <label class="toggle"><input id="ultraDetail" type="checkbox"> Включить Ultra Detail</label>
+            <div class="grid2" style="margin-top:10px">
+              <div><label for="ultraDodge">Световые контуры (Dodge) <strong id="ultraDodgeVal">65%</strong></label><input id="ultraDodge" type="range" min="0" max="100" value="65" disabled></div>
+              <div><label for="ultraBurn">Глубина деталей (Burn) <strong id="ultraBurnVal">31%</strong></label><input id="ultraBurn" type="range" min="0" max="100" value="31" disabled></div>
+              <div><label for="ultraSharp">Резкость <strong id="ultraSharpVal">51%</strong></label><input id="ultraSharp" type="range" min="0" max="100" value="51" disabled></div>
+            </div>
+            <div class="grid2" style="margin-top:10px"><button id="ultraSolo" type="button">Только Ultra Detail</button><button id="ultraReset" class="secondary" type="button">65 / 31 / 51</button></div>
+            <p class="hint">«Только Ultra Detail» сбрасывает цветокоррекцию в нейтраль, отключает LUT, Aniflow, CAS и прежнюю резкость. FPS, формат, фон и субтитры не меняются. Точные алгоритмы CapCut неизвестны.</p>
+          </div>
           <div class="card" style="margin:12px 0;padding:12px">
             <h2>Aniflow · GPU-детализация</h2>
             <p class="hint">Оригинальные цепочки шейдеров Aniflow. FSRCNNX — для фильмов и сериалов, Anime4K — для анимации. Сохранены наши кадрирование, 60 FPS, LUT и субтитры.</p>
@@ -876,6 +888,8 @@ function imageSettings(){
   return {
     clean_hd:true, enhance:true, grade_preset:currentGrade,
     grade_adaptive:$('gradeAdaptive').checked,
+    ultra_detail:$('ultraDetail').checked,
+    ultra_dodge:Number($('ultraDodge').value),ultra_burn:Number($('ultraBurn').value),ultra_sharp:Number($('ultraSharp').value),
     aniflow_mode:$('aniflowMode').value,aniflow_deband:$('aniflowDeband').checked,
     lut_id:$('lutChoice').value,lut_strength:Number($('lutStrength').value),
     cas_strength:Number($('casStrength').value),
@@ -922,6 +936,33 @@ for(const id of ['saturation','contrast','removeGrain','removeBlur','gradeBright
   $(id).onchange=()=>{currentGrade='custom';refreshImageLabels();displayGrade();scheduleFilmPreview();};
 }
 $('gradeAdaptive').onchange=scheduleFilmPreview;
+function refreshUltraDetail(){
+  const enabled=$('ultraDetail').checked;
+  for(const id of ['ultraDodge','ultraBurn','ultraSharp']){
+    $(id).disabled=!enabled;
+    $(id+'Val').textContent=$(id).value+'%';
+  }
+}
+function resetUltraDetail(){
+  $('ultraDodge').value=65;$('ultraBurn').value=31;$('ultraSharp').value=51;
+  refreshUltraDetail();
+}
+$('ultraDetail').onchange=()=>{refreshUltraDetail();scheduleFilmPreview();};
+for(const id of ['ultraDodge','ultraBurn','ultraSharp']){
+  $(id).oninput=refreshUltraDetail;
+  $(id).onchange=scheduleFilmPreview;
+}
+$('ultraReset').onclick=()=>{resetUltraDetail();scheduleFilmPreview();};
+$('ultraSolo').onclick=()=>{
+  $('ultraDetail').checked=true;resetUltraDetail();
+  $('aniflowMode').value='off';$('aniflowDeband').checked=false;
+  $('lutChoice').value='off';
+  $('neutralLutBase').click();$('casStrength').value=0;
+  refreshLutLabels();refreshUltraDetail();
+  scheduleFilmPreview();
+  status('renderStatus','Ultra Detail включён отдельно: 65 / 31 / 51. Формат и FPS сохранены.');
+};
+refreshUltraDetail();
 $('aniflowMode').onchange=scheduleFilmPreview;
 $('aniflowDeband').onchange=scheduleFilmPreview;
 $('aniflowFast').onclick=()=>{
@@ -1722,7 +1763,7 @@ const fullPresetFields=[
   'aniflowMode','aniflowDeband','lutChoice','lutStrength','casStrength',
   'gradeAdaptive','saturation','contrast','gradeBrightness','gradeGamma',
   'gradeShadows','gradeHighlights','gradeClarity','gradeTone','removeGrain','removeBlur',
-  'previewPosition'
+  'previewPosition','ultraDetail','ultraDodge','ultraBurn','ultraSharp'
 ];
 function readFullPresets(){
   try{
@@ -1753,6 +1794,8 @@ function captureFullPreset(){
 }
 function restoreFullPreset(settings){
   if(!settings||settings.version!==1||!settings.controls)return false;
+  // Old presets saved before Ultra Detail must restore the off state.
+  $('ultraDetail').checked=false;resetUltraDetail();
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
     if(el.type==='checkbox'){
@@ -1773,7 +1816,7 @@ function restoreFullPreset(settings){
   $('previewPositionLabel').textContent=$('previewPosition').value+'%';
   const offset=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(offset>0?'+':'')+offset.toFixed(2)+' с';
-  refreshImageLabels();displayGrade();refreshLutLabels();refreshFontList();
+  refreshImageLabels();displayGrade();refreshLutLabels();refreshUltraDetail();refreshFontList();
   showProcessed=true;
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');

@@ -327,3 +327,32 @@ def color_filters(job: dict, ai_enabled: bool = False, preview: bool = False) ->
         filters += lut_filters(job)
     filters += cleanup_post + after
     return filters
+
+
+def ultra_detail_filters(job: dict) -> list[str]:
+    """Optional RGB dodge/burn approximation of the layered video tutorial.
+
+    Colored Canny edges with soft blur form the dodge layer; inverted
+    monochrome edges form the burn layer. Masks are bounded so bright and
+    dark areas are not clipped wholesale. This is not CapCut proprietary
+    Neon or Sketch processing. One input, one output, no temporary encode.
+    """
+    if job.get("ultra_detail") is not True:
+        return []
+    dodge = _percent(job, "ultra_dodge", 65) / 100
+    burn = _percent(job, "ultra_burn", 31) / 100
+    sharp = _percent(job, "ultra_sharp", 51) / 100
+    filters = []
+    if dodge or burn:
+        filters.append(
+            "format=gbrp,split=3[ud_base][ud_light][ud_dark];"
+            "[ud_light]edgedetect=low=0.035:high=0.12:mode=canny:planes=r+g+b,"
+            "gblur=sigma=1.2,lutrgb=r='val*0.55':g='val*0.55':b='val*0.55'[ud_neon];"
+            "[ud_dark]edgedetect=low=0.035:high=0.12:mode=wires,gblur=sigma=0.9,"
+            "format=gbrp,lutrgb=r='255-val*0.45':g='255-val*0.45':b='255-val*0.45'[ud_sketch];"
+            f"[ud_base][ud_neon]blend=all_mode=dodge:all_opacity={dodge:.3f}[ud_lit];"
+            f"[ud_lit][ud_sketch]blend=all_mode=burn:all_opacity={burn:.3f},format=yuv420p"
+        )
+    if sharp:
+        filters.append(f"unsharp=5:5:{.9*sharp:.3f}:5:5:0")
+    return filters
