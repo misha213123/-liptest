@@ -62,7 +62,7 @@ def cinematic_job(job,source,start,end,top=0,bottom=0):
     if job.get("cinematic_enabled") is not True:
         return job
     c=cinematic_values(job)
-    darkness=.45
+    darkness=0.0
     try:
         import cv2
         import numpy as np
@@ -80,30 +80,23 @@ def cinematic_job(job,source,start,end,top=0,bottom=0):
                     continue
                 gray=cv2.cvtColor(cv2.resize(active,(160,90)),cv2.COLOR_BGR2GRAY)
                 if float(np.percentile(gray,90))>24:
-                    medians.append(float(np.percentile(gray,50)))
+                    medians.append((float(np.percentile(gray,50)),float(np.percentile(gray,90))))
         finally:
             cap.release()
         if medians:
-            darkness=max(0,min(1,(112-float(np.median(medians)))/90))
+            middle,bright=np.median(medians,axis=0)
+            darkness=clip((95-float(middle))/75)*clip((210-float(bright))/100)
     except Exception as exc:
         print("[cinematic] Exposure sampling unavailable: "+str(exc)[:180],flush=True)
-    lift=c["exposure"]/100
-    hdr=c["hdr"]/100
-    values={
-        "brightness":round(2+lift*(4+12*darkness),1),
-        "gamma":round(100+lift*(12+44*darkness)),
-        "contrast":round(106+22*hdr*(1-.55*darkness)),
-        "saturation":round(105+16*hdr),
-        "skin":round(5+11*lift),
-        "shadows":round(4+lift*(9+25*darkness)),
-        "highlights":round(8+12*hdr),
-        "temperature":0,"tint":0,"clarity":c["clarity"],
-        "sharpness":c["sharpness"],"denoise":18,"chroma_noise":25,
-        "deblock":25,"detail_protect":80,
-    }
-    return {**job,"vivid_enabled":True,"vivid_values":values,
+    # Manual Vivid sliders remain the baseline. Automatic exposure is a
+    # small, dark-scene-only correction, never a replacement of user values.
+    values=validate(job.get("vivid_values",{}))
+    lift=c["exposure"]/100*darkness
+    values["gamma"]=min(160,values["gamma"]+round(22*lift))
+    values["brightness"]=min(25,values["brightness"]+round(3*lift,1))
+    return {**job,"vivid_values":values,
             "cinematic_values":c,
-            "grade_adaptation":f"Cinematic SDR: экспозиция сцены, гамма {values['gamma']/100:.2f}"}
+            "grade_adaptation":f"Cinema: автоэкспозиция +{round(22*lift)} к гамме; ручные параметры сохранены"}
 
 
 def grade_rgb(rgb,g):
@@ -115,6 +108,11 @@ def grade_rgb(rgb,g):
            +2*(g["contrast"]/100-1)*x*(1-x)*(2*x-1)
            +4*g["shadows"]/100*x*(1-x)**3
            -4*g["highlights"]/100*x**3*(1-x))
+    if "cinema_hdr" in g:
+        # A restrained S curve preserves deep black, with a bright mid/high
+        # shoulder rather than a global wash of the shadows.
+        strength=g["cinema_hdr"]/100
+        y=clip(y+strength*.65*y*(1-y)*(2*y-1))
     # Lift warm midtone colors gently; avoid strong highlights and gray.
     y=clip(y+(g["skin"]/100)*.36*skin_weight(rgb)*4*y*(1-y)**2)
     if y>=l:
@@ -130,10 +128,10 @@ def grade_rgb(rgb,g):
         # Split toning with a soft skin mask: cool low luminance, warm skin
         # and bright midtones without tinting absolute black or white.
         skin=skin_weight(rgb)
-        shadow=(1-smooth((l-.10)/.48))*(1-.82*skin)
+        shadow=(1-smooth((l-.10)/.38))*(1-.92*skin)
         mid=smooth((l-.12)/.28)*(1-smooth((l-.76)/.24))
         warm=g["cinema_warmth"]/100*.075*mid*(.28+.72*skin)
-        cool=g["cinema_cool"]/100*.105*shadow
+        cool=g["cinema_cool"]/100*.065*shadow
         offsets=(warm-cool,.25*warm+.37*cool,-.65*warm+.8*cool)
         adjusted=[clip(v+off*4*v*(1-v)) for v,off in zip(adjusted,offsets)]
     hue,sat,value=colorsys.rgb_to_hsv(*adjusted)
@@ -183,17 +181,21 @@ def vivid_filters(job):
     g=validate(job.get("vivid_values",{}))
     if job.get("cinematic_enabled") is True:
         c=cinematic_values(job)
-        g.update(cinema_warmth=c["warmth"],cinema_cool=c["cool"])
+        g.update(cinema_warmth=c["warmth"],cinema_cool=c["cool"],cinema_hdr=c["hdr"])
     # Cleanup and sharpness do not affect LUT generation or cache identity.
     color_values={k:value for k,value in g.items()
                   if k not in ("clarity","sharpness","denoise","chroma_noise","deblock","detail_protect")}
     key=hashlib.sha256(json.dumps(color_values,sort_keys=True).encode()).hexdigest()[:24]
-    target=CACHE/("vivid_v1_"+key+".cube")
+    target=CACHE/("vivid_v2_"+key+".cube")
     if not target.is_file():
         atomic_write(target,cube(g))
     result=["lut3d=file="+filter_path(target)+":interp=tetrahedral","format=yuv420p"]
+    cinema=job.get("cinematic_enabled") is True
     if g["clarity"]:
-        result.append(f"unsharp=7:7:{g['clarity']*.003:.3f}:7:7:0")
+        result.append(f"unsharp=7:7:{g['clarity']*(.007 if cinema else .003):.3f}:7:7:0")
     if g["sharpness"]:
-        result.append(f"unsharp=3:3:{g['sharpness']*.006:.3f}:3:3:0")
+        if cinema:
+            result.append(f"cas=strength={g['sharpness']*.008:.3f}:planes=1")
+        else:
+            result.append(f"unsharp=3:3:{g['sharpness']*.006:.3f}:3:3:0")
     return result
