@@ -1869,14 +1869,15 @@ function renderDashboard(state,payload){
   $('renderActivity').textContent=detail;
   const list=$('renderStageList');list.replaceChildren();
   steps.forEach((step,i)=>{
-    const done=step.end_ms!=null||(i===steps.length-1&&ok);
-    const failed=finished&&!ok&&!done;
+    const failed=step.failed===true||(finished&&!ok&&step.end_ms==null);
+    const done=!failed&&(step.end_ms!=null||(i===steps.length-1&&ok));
     const row=document.createElement('div');row.className='render-stage';row.dataset.state=done?'done':failed?'failed':'active';
     const icon=document.createElement('span');icon.className='render-stage-icon';icon.textContent=done?'✓':failed?'!':String(i+1);
     const body=document.createElement('div'),title=document.createElement('span'),sub=document.createElement('small');
     title.className='render-stage-name';title.textContent=step.title;sub.className='render-stage-sub';
     sub.textContent=(done?'Завершено':failed?'Не завершено':'Выполняется')+(step.device?' · '+step.device:'')+(step.attempts>1?' · попытка '+step.attempts:'');
     body.append(title,sub);
+    if(step.error){const reason=document.createElement('small');reason.className='render-stage-sub';reason.textContent=step.error;body.append(reason);}
     const clock=document.createElement('span');clock.className='render-stage-time';clock.textContent=formatRenderElapsed(Math.max(0,(step.end_ms??ms)-step.start_ms));
     row.append(icon,body,clock);list.append(row);
   });
