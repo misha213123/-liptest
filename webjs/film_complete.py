@@ -43,18 +43,24 @@ class PhraseEnds:
         if not isinstance(raw,dict):return None
         try:
             a,z=float(raw["start"]),float(raw["end"])
-            payoff=float(raw.get("payoff",z))
+            payoff=float(raw["payoff"]) if "payoff" in raw else None
         except (KeyError,ValueError,TypeError):return None
-        if not all(map(math.isfinite,(a,z,payoff))) or not 0<=a<z<=self.b.duration+2 or not a<=payoff<=z:
+        if not all(map(math.isfinite,(a,z))) or not 0<=a<z<=self.b.duration+2:
+            return None
+        if payoff is not None and (not math.isfinite(payoff) or not a<=payoff<=z):
             return None
         z=min(z,self.b.duration)
         tail=1.5 if ending=="complete" else .7
+        # Older cached selections do not carry a payoff timestamp. Do not
+        # invent one or unnecessarily extend an already safe ending.
+        earliest_end=z if payoff is None else min(self.b.duration,payoff+tail)
+        latest_start=z if payoff is None else payoff
         # Prefer extending to the next true phrase ending. Never move before
         # the proposed ending or the payoff to squeeze a scene into the limit.
-        lo=max(z-.01,min(self.b.duration,payoff+tail))
+        lo=max(z-.01,earliest_end)
         choices=[]
         for end in self.between(self.ends,lo,min(self.b.duration,z+20)):
-            starts=self.between(self.starts,max(0,a-8,end-maximum),min(a+5,end-minimum,payoff))
+            starts=self.between(self.starts,max(0,a-8,end-maximum),min(a+5,end-minimum,latest_start))
             if starts:
                 start=min(starts,key=lambda x:abs(x-a))
                 choices.append((abs(start-a)*1.3+max(0,end-z),start,end))
@@ -82,7 +88,7 @@ class PhraseEnds:
                 quote=" ".join(w for _,_,w in words[:9]).strip()
                 title=" ".join(w for _,_,w in words[:6]).strip()[:75]
                 result.append({"start":start,"end":end,"score":score,
-                    "title":title or "Момент из диалога",
+                    "duration":round(end-start,2),"title":title or "Момент из диалога",
                     "reason":"Локальный отбор по расшифровке: плотность диалога и пауза после фразы. Смысловую развязку проверь в предпросмотре.",
                     "category":"dialogue","quote":quote,"boundary":"phrase_pause",
                     "selection_source":"local"})

@@ -10,7 +10,7 @@ class CompleteTests(unittest.TestCase):
         words=[{"start":i,"end":i+.85,"word":"слово"} for i in range(25)]
         words += [{"start":i,"end":i+.6,"word":"конец."} for i in range(27,39)]
         p=PhraseEnds(Boundaries(words,45))
-        clip=p.adjust({"start":0,"end":20,"payoff":18},pmin:=10,30,"natural")
+        clip=p.adjust({"start":0,"end":20,"payoff":18},10,30,"natural")
         self.assertIsNotNone(clip)
         self.assertGreaterEqual(clip["end"],24.85)
         self.assertTrue(p.b.safe(clip["end"]))

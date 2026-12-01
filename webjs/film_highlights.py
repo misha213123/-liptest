@@ -510,13 +510,9 @@ def analyse(job: dict, *, client_factory=None, report=progress) -> dict:
     selected=select_complete(adjusted,settings["count"],mode)
     if len(selected)<settings["count"] and mode!="story":
         report("Дополняю список по сохранённым диалогам, без новых API-вызовов",94)
-        local=[]
-        for raw in phrases.local_candidates(settings["min_duration"],settings["max_duration"]):
-            verified=_score_candidate(raw,duration,settings["min_duration"],settings["max_duration"],words)
-            if verified:
-                verified["boundary"]="phrase_pause"
-                verified["selection_source"]="local"
-                local.append(verified)
+        # These windows are constructed from validated word timestamps;
+        # avoid rescanning the entire episode for every local candidate.
+        local=phrases.local_candidates(settings["min_duration"],settings["max_duration"])
         selected=select_complete(adjusted+local,settings["count"],mode)
     if not selected:
         raise RuntimeError(
