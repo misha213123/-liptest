@@ -17,7 +17,8 @@ from film_render import (
 from core.streamer_export import ASPECT_PRESETS
 from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_pro_color import pro_filters
-from film_vivid import vivid_filters, vivid_cleanup_filters, cinematic_job
+from film_vivid import (vivid_filters, vivid_cleanup_filters, cinematic_job,
+                        adaptive_job, exposure_samples, select_exposure_frame)
 from film_aniflow import scaling_filter, preflight as aniflow_preflight
 from film_beauty import process_preview_image, settings as beauty_settings, active as beauty_active
 from film_ai_detail import restore_preview_frame, ai_source_dimensions
@@ -59,7 +60,15 @@ def render_preview(job: dict, output: Path) -> dict:
     blur_enabled = job.get("blur_background") is True
     canvas_ratio = str(job.get("canvas_ratio") or ratio)
     top, bottom = source_borders(job, source, start, min(end, dims["duration"] or end), iw, ih)
+    samples = None
+    scene = job.get("preview_scene")
+    if scene in ("dark", "light"):
+        samples = exposure_samples(source, start, end, top, bottom)
+        frame_time = min(end, start + select_exposure_frame(samples, scene))
+        if dims["duration"]:
+            frame_time = min(frame_time, max(0, dims["duration"] - .12))
     job = cinematic_job(adapt_grade(job, source, start, end, top, bottom), source, start, end, top, bottom)
+    job = adaptive_job(job, source, start, end, top, bottom, frame_time=frame_time, samples=samples)
     active_h = ih-top-bottom
     crop_w, crop_h, bx, by = foreground_geometry(
         iw, ih, top, bottom, bx, by, blur_enabled and canvas_ratio == ratio)
