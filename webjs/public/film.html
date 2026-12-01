@@ -191,7 +191,7 @@
     .preview-titlebar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
     .preview-titlebar h2{margin:0}
     .preview-titlebar button{font-size:12px;padding:8px 10px}
-    .preview-compare-controls{margin-bottom:10px;padding:8px;border:1px solid #6d4730;border-radius:10px;background:#28201e}
+    .preview-compare-controls{width:100%;box-sizing:border-box;margin-bottom:10px;padding:8px;border:1px solid #6d4730;border-radius:10px;background:#28201e}
     .preview-compare-controls button{font-size:12px;padding:8px}
     .preview-compare-controls .hint{font-size:11px;margin:6px 0 0}
     #previewStage:fullscreen .preview-compare-controls{position:absolute;z-index:5;top:8px;left:8px;width:min(330px,90vw);background:#28201ef2}
@@ -702,7 +702,7 @@
           <label for="previewPosition">Какой кадр из выбранного отрезка: <strong id="previewPositionLabel">50%</strong></label>
           <div class="row" style="align-items:center">
             <button type="button" id="prevFrameBtn" class="secondary" aria-label="Более ранний кадр" style="flex:0">−</button>
-            <input id="previewPosition" type="range" min="0" max="100" value="50" step="0.1" aria-label="Момент миниатюры" style="flex:1">
+            <input id="previewPosition" type="range" min="0" max="100" value="50" step="0.001" aria-label="Момент миниатюры" style="flex:1">
             <button type="button" id="nextFrameBtn" class="secondary" aria-label="Более поздний кадр" style="flex:0">+</button>
           </div>
         </div>
@@ -1022,6 +1022,7 @@ function refreshVivid(){
 function resetVivid(neutral=false){
   $('vividEnabled').checked=true;
   $('cinematicEnabled').checked=false;
+  $('adaptiveHdr').checked=false;
   for(const [id,spec] of Object.entries(vividControls)){
     $(id).value=neutral?(['vividGamma','vividContrast','vividSaturation'].includes(id)?100:0):spec[3];
   }
@@ -1483,7 +1484,7 @@ $('previewBtn').onclick=()=>loadFilmPreview();
 $('aiStillTest').onclick=()=>{if(previewTimer)clearTimeout(previewTimer);showColorVersion(true);loadFilmPreview(true);};
 const previewSlider=$('previewPosition');
 previewSlider.oninput=()=>{
-  $('previewPositionLabel').textContent=previewSlider.value+'%';
+  $('previewPositionLabel').textContent=Number(previewSlider.value).toFixed(1)+'%';
 };
 previewSlider.onchange=scheduleFilmPreview;
 function movePreview(delta){
