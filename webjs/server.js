@@ -176,6 +176,7 @@ let STREAMER_HIGHLIGHT_PREVIEW_JOB = null;
 let STREAMER_ANALYZE_JOB = null;
 let STREAMER_RENDER_JOB = null;
 let FILM_RENDER_JOB = null;
+let FILM_PRO_COLOR_BUSY = false;
 let FILM_HIGHLIGHTS_JOB = null;
 let FILM_PREVIEW_BUSY = false;
 let FILM_DETAIL_INSTALLING = false;
@@ -1568,6 +1569,35 @@ except Exception as e:
         } catch {
           return json(res, 500, { configured: false, error: 'Invalid provider status.' });
         }
+      });
+      return;
+    }
+
+    // Explicit, local-only paid vision color analysis. No API key in browser.
+    if (p === '/api/film/pro-color' && req.method === 'POST') {
+      if (!isLocalRequest(req)) return json(res,403,{error:'Только локальный доступ.'});
+      const origin=String(req.headers.origin||'');
+      if(origin){
+        try{const parsed=new URL(origin);if(parsed.host!==req.headers.host||!['http:','https:'].includes(parsed.protocol))throw Error();}
+        catch{return json(res,403,{error:'Запрос с другого сайта запрещён.'});}
+      }
+      if(FILM_PRO_COLOR_BUSY)return json(res,409,{error:'Автоцвет уже выполняется.'});
+      let raw='';
+      req.on('data',chunk=>{raw+=chunk;if(raw.length>4096)req.destroy();});
+      req.on('end',()=>{
+        let opts;try{opts=JSON.parse(raw);}catch{return json(res,400,{error:'Неверный JSON.'});}
+        if(!opts||typeof opts!=='object'||!(/^[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)$/.test(String(opts.input_id||'')))||
+          !Number.isFinite(opts.start)||!Number.isFinite(opts.end)||opts.start<0||opts.end<=opts.start||opts.end-opts.start>300||
+          !['natural','vivid','cinema','dark'].includes(opts.look))return json(res,400,{error:'Некорректные параметры автоцвета.'});
+        if(FILM_PRO_COLOR_BUSY)return json(res,409,{error:'Автоцвет уже выполняется.'});
+        FILM_PRO_COLOR_BUSY=true;
+        execFile(PY,[path.join(__dirname,'film_pro_color.py'),opts.input_id,String(opts.start),String(opts.end),opts.look],
+          {timeout:180000,maxBuffer:16384,env:{...process.env,PYTHONIOENCODING:'utf-8'}},(err,stdout)=>{
+          FILM_PRO_COLOR_BUSY=false;
+          if(err)return json(res,422,{error:'Не удалось выполнить автоцвет. Проверь Python, FFmpeg и OpenAI.'});
+          try{const result=JSON.parse(String(stdout).trim().split(/\r?\n/).pop());return json(res,result.ok?200:422,result);}
+          catch{return json(res,422,{error:'Некорректный ответ автоцвета.'});}
+        });
       });
       return;
     }

@@ -15,7 +15,8 @@ from film_render import (
     blur_canvas_dimensions, blur_canvas_filter, source_borders, foreground_geometry,
 )
 from core.streamer_export import ASPECT_PRESETS
-from film_filters import color_filters, clean_hd_filters, adapt_grade, ultra_detail_filters
+from film_filters import color_filters, clean_hd_filters, adapt_grade
+from film_pro_color import pro_filters
 from film_aniflow import scaling_filter, preflight as aniflow_preflight
 from film_beauty import process_preview_image
 from film_ai_detail import restore_preview_frame, ai_source_dimensions
@@ -102,7 +103,7 @@ def render_preview(job: dict, output: Path) -> dict:
         enhanced_filters = [base_filters[0], *clean_pre, scale_graph, *clean_post]
     else:
         enhanced_filters = [base_filters[0], scale_graph, *color_filters(job, preview=True)]
-    enhanced_filters.extend(ultra_detail_filters(job))
+    enhanced_filters.extend(pro_filters(job))
     output.parent.mkdir(parents=True, exist_ok=True)
     before = output.with_name(output.stem + "_before.jpg")
     for filename, filters in ((before, base_filters), (output, enhanced_filters)):

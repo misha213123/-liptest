@@ -974,26 +974,17 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr[:1100])
 
-    def test_ultra_detail_filter_graph(self):
-        import shutil
-        import subprocess
-        from film_filters import ultra_detail_filters
-        self.assertEqual(ultra_detail_filters({}),[])
-        self.assertEqual(ultra_detail_filters({"ultra_detail":True,"ultra_dodge":0,
-            "ultra_burn":0,"ultra_sharp":0}),[])
-        filters=ultra_detail_filters({"ultra_detail":True})
-        self.assertIn("blend=all_mode=dodge:all_opacity=0.650",filters[0])
-        self.assertIn("blend=all_mode=burn:all_opacity=0.310",filters[0])
-        self.assertEqual(filters[-1],"unsharp=5:5:0.459:5:5:0")
+    def test_pro_color_validation_and_cube(self):
+        from film_pro_color import validate,local_cube,grade_rgb,curve_points
+        g=validate({"sat":0,"sharp":0})
+        self.assertEqual(grade_rgb((0,0,0),g,curve_points(g)),(0,0,0))
+        self.assertEqual(grade_rgb((1,1,1),g,curve_points(g)),(1,1,1))
+        self.assertEqual(validate({"temperature":300})["temperature"],100)
+        self.assertEqual(len(local_cube(g,2).splitlines()),12)
         with self.assertRaises(ValueError):
-            ultra_detail_filters({"ultra_detail":True,"ultra_dodge":"nan"})
-        ffmpeg=shutil.which("ffmpeg")
-        if ffmpeg:
-            graph="scale=320:240,"+",".join(filters)+",format=yuv420p"
-            result=subprocess.run([ffmpeg,"-hide_banner","-loglevel","error",
-                "-filter_threads","2","-f","lavfi","-i","testsrc2=size=160x120:rate=25:duration=1",
-                "-vf",graph,"-frames:v","3","-f","null","-"],capture_output=True,text=True,timeout=30)
-            self.assertEqual(result.returncode,0,result.stderr)
+            validate({"temperature":float("nan")})
+        with self.assertRaises(ValueError):
+            validate({},True)
 
     def test_aniflow_scaling_defaults_and_catalog(self):
         from film_aniflow import MODES, scaling_filter, gpu_command
