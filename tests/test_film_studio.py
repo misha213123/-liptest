@@ -1587,3 +1587,49 @@ class FilmHighlightDiscoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IndependentTitleTests(unittest.TestCase):
+    def test_title_only_and_animated_interval(self):
+        import tempfile
+        from film_captions import append_title
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"subtitles.ass"
+            job={"title_enabled":True,"title_text":"Первый\nвторой",
+                 "title_style":"minimal","title_x":40,"title_y":20,
+                 "title_time_mode":"interval","title_start":2,"title_end":6,
+                 "title_effect":"slide_up","title_effect_seconds":.5}
+            self.assertTrue(append_title(path,1080,1920,10,job))
+            data=path.read_text("utf-8")
+            self.assertIn("Style: TopTitle,",data)
+            self.assertIn("Dialogue: 1,0:00:02.00,0:00:06.00,TopTitle",data)
+            self.assertIn(r"\move(432,538,432,384,0,500)",data)
+            self.assertIn(r"Первый\Nвторой",data)
+
+    def test_title_keeps_existing_dialogue_and_full_duration(self):
+        import tempfile
+        from types import SimpleNamespace
+        from film_captions import append_title, save_ass
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"subtitles.ass"
+            save_ass([SimpleNamespace(text="Диалог",start=1,end=2,words=[])],
+                     path,1080,1920,"minimal",78)
+            self.assertTrue(append_title(path,1080,1920,10,
+                {"title_enabled":True,"title_text":"Заголовок","title_effect":"fade"}))
+            data=path.read_text("utf-8")
+            self.assertIn("Dialogue: 0,",data)
+            self.assertIn("Диалог",data)
+            self.assertIn("Dialogue: 1,0:00:00.00,0:00:10.00,TopTitle",data)
+            self.assertIn(r"\fad(500,0)",data)
+
+    def test_title_disabled_and_invalid_interval(self):
+        import tempfile
+        from film_captions import append_title
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"subtitles.ass"
+            self.assertFalse(append_title(path,1080,1920,10,{}))
+            self.assertFalse(path.exists())
+            with self.assertRaises(ValueError):
+                append_title(path,1080,1920,10,{"title_enabled":True,
+                    "title_text":"Text","title_time_mode":"interval",
+                    "title_start":12,"title_end":13})
