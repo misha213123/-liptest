@@ -203,6 +203,27 @@ def require_binary(model: str = "off", multiplier: int = 1) -> str:
     return exe
 
 
+def select_vulkan_device(executable: str, resource_dir: Path) -> int:
+    """Prefer discrete GeForce over the integrated Vulkan device."""
+    result = subprocess.run([executable, "--list-devices"], cwd=str(resource_dir),
+        capture_output=True, text=True, errors="replace", timeout=30,
+        creationflags=SUBPROCESS_FLAGS)
+    listing = (result.stdout or "") + "\n" + (result.stderr or "")
+    devices = [(int(idx), name.strip()) for idx, name in
+               re.findall(r"(?m)^\s*(\d+)\.\s+([^\r\n]+)", listing)]
+    if not devices:
+        raise RuntimeError("Video2X: список Vulkan GPU недоступен. " + listing[-600:])
+    override = os.environ.get("FILM_VIDEO2X_DEVICE", "").strip()
+    if override:
+        if not override.isdigit() or int(override) not in dict(devices):
+            raise ValueError("FILM_VIDEO2X_DEVICE: неизвестный номер Vulkan GPU.")
+        selected = next(x for x in devices if x[0] == int(override))
+    else:
+        selected = next((x for x in devices if re.search(r"NVIDIA|GeForce", x[1], re.I)), devices[0])
+    print(f"[video2x] Vulkan devices: {devices}; selected {selected[0]}: {selected[1]}", flush=True)
+    return selected[0]
+
+
 def build_steps(
     executable: str,
     source: Path,
@@ -252,10 +273,10 @@ def build_steps(
 
 def stall_reason(
     now: float, started: float, last_activity: float, output_bytes: int,
-    first_byte_timeout: int, idle_timeout: int,
+    first_byte_timeout: int, idle_timeout: int, confirmed_frames: int = 0,
 ) -> str | None:
     """Separate a zero-byte MP4 from log noise or harmless percentage lines."""
-    if output_bytes <= 0 and now - started >= first_byte_timeout:
+    if output_bytes <= 0 and confirmed_frames <= 0 and now - started >= first_byte_timeout:
         return (
             f"Video2X не создал ни одного байта MP4 за "
             f"{first_byte_timeout} секунд. Переключаюсь на FFmpeg."
@@ -313,6 +334,7 @@ def run_steps(
     steps = build_steps(
         exe, Path(source), folder, model, multiplier, output_width, output_height
     )
+    device = select_vulkan_device(exe, resource_dir)
     current = Path(source)
     total = len(steps)
     for index, (label, command, target) in enumerate(steps):
@@ -320,6 +342,8 @@ def run_steps(
             target.unlink()
         if report:
             report(f"Video2X: {label} ({index+1}/{total})", 72 + index * 10)
+        command = command + ["--device", str(device)]
+        print("[video2x] Command: " + subprocess.list2cmdline(command), flush=True)
         proc = subprocess.Popen(
             command, cwd=str(resource_dir),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -335,6 +359,9 @@ def run_steps(
         last_activity_at = started
         last_output_bytes = 0
         last_actual_percent = -1.0
+        confirmed_frames = 0
+        total_frames = 0
+        last_diagnostic = ""
         # Very important: a log line saying "99%" is not proof that frames
         # were encoded. A hard *first-byte* deadline keeps 4GB Vulkan hangs
         # from holding the entire render at 72% indefinitely.
@@ -369,11 +396,11 @@ def run_steps(
                     last_activity_at = now
                 stall = stall_reason(
                     now, started, last_activity_at, output_bytes,
-                    first_byte_timeout, idle_timeout,
+                    first_byte_timeout, idle_timeout, confirmed_frames,
                 )
                 if stall:
-                    print("[video2x] WATCHDOG: " + stall, flush=True)
-                    raise RuntimeError(stall)
+                    print("[video2x] WATCHDOG: " + stall + " | " + " | ".join(tail[-4:])[-800:], flush=True)
+                    raise RuntimeError(stall + " | " + " | ".join(tail[-4:])[-800:])
                 if now - last_heartbeat >= 12:
                     elapsed = int(now - started)
                     age = int(now - latest_line_at)
@@ -381,7 +408,8 @@ def run_steps(
                         f"[video2x] {label}: PID={proc.pid}, "
                         f"{elapsed}s elapsed, output {output_bytes / 1048576:.1f} MiB, "
                         f"last log line {age}s ago; "
-                        f"no confirmed frame progress yet.",
+                        f"frames {confirmed_frames}/{total_frames or '?'}. "
+                        f"{last_diagnostic[-240:]}",
                         flush=True,
                     )
                     last_heartbeat = now
@@ -400,6 +428,18 @@ def run_steps(
                 tail.append(line[-260:])
                 if len(tail) > 35:
                     tail.pop(0)
+                frames = re.search(r"\bframe=(\d+)\s*/\s*(\d+)", line)
+                if frames:
+                    completed, total_frames = map(int, frames.groups())
+                    if completed > confirmed_frames:
+                        confirmed_frames = completed
+                        last_activity_at = time.monotonic()
+                else:
+                    last_diagnostic = line
+                    if re.search(r"Using Vulkan device|error|failed|out of memory", line, re.I):
+                        # Avoid flooding the browser with identical native errors.
+                        if len(tail) < 2 or tail[-2] != tail[-1]:
+                            print("[video2x] " + line[-400:], flush=True)
                 # Video2X writes percentages through its terminal progress view.
                 # Forward grounded real progress rather than inventing an ETA.
                 if report:

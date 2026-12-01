@@ -806,6 +806,10 @@ def render(job: dict) -> dict:
     render_w, render_h = video2x_intermediate_dimensions(
         cw, ch, target_w, target_h, ai_model
     )
+    video2x_native = job.get("video2x_only") is True and ai_model != "off"
+    if video2x_native:
+        render_w, render_h = cw, ch
+        print("[video2x] Native crop, original FPS; motion interpolation AFTER AI.", flush=True)
     if detail_requested:
         # Prepare the neural input directly at its intended source dimensions,
         # rather than upscaling to the delivery resolution and shrinking again.
@@ -857,7 +861,7 @@ def render(job: dict) -> dict:
     clean_hd = job.get("clean_hd") is True
     clean_pre, clean_post = clean_hd_filters(job) if clean_hd else ([], [])
     vf.extend(clean_pre)
-    if optical and not detail_requested:
+    if optical and not detail_requested and not video2x_native:
         vf.append(optical_motion_filter(metadata["fps"], fps, True, turbo))
         print(
             f"[motion] Real motion-compensated interpolation "
@@ -876,7 +880,7 @@ def render(job: dict) -> dict:
     vf.extend(clean_post if clean_hd else color_filters(job, ai_enabled=ai_enabled))
     # Professional color is applied to the foreground before captions.
     vf.extend(pro_filters(job))
-    if fps_choice != "source" and rife_multiplier == 1 and not optical and not detail_requested:
+    if fps_choice != "source" and rife_multiplier == 1 and not optical and not detail_requested and not video2x_native:
         vf.append(f"fps={int(fps)}")
     caption_count = 0
     if bool(job.get("captions", True)):
@@ -1020,11 +1024,11 @@ def render(job: dict) -> dict:
                 enhanced_info["fps"], target_fps,
                 bool(job.get("optical_flow", False)) or (
                     rife_multiplier > 1 and not ai_succeeded
-                )
+                ), turbo=turbo
             )
             final_filters.append(interpolator or f"fps={target_fps}")
             if interpolator:
-                print(f"[motion] Fallback FFmpeg motion interpolation {enhanced_info['fps']:.2f} → {target_fps} FPS.", flush=True)
+                print(f"[motion] Post-Video2X FFmpeg motion interpolation {enhanced_info['fps']:.2f} → {target_fps} FPS.", flush=True)
         if caption_count and not blur_enabled:
             final_filters.append(_ass_filter(ass))
         if final_filters or job.get("video2x_only") is True:
