@@ -1063,7 +1063,7 @@ def render(job: dict) -> dict:
         beauty_source, beauty_stats = beauty_process_clip(
             source, beauty_source, FFMPEG, start, duration,
             metadata["fps"], iw, ih, beauty_opts,
-            OUT / "film_models", report=progress,
+            OUT / "film_models", report=progress, use_gpu=turbo,
         )
         print(f"[timing] Face Beauty: {time.monotonic()-beauty_started:.1f} s",flush=True)
     progress("Рендер Ultra HD / плавность", 61)
@@ -1415,6 +1415,8 @@ def render(job: dict) -> dict:
             "frames": beauty_stats.get("frames", 0),
             "detected_face_regions": beauty_stats.get("faces_detected_frames", 0),
             "engine": "OpenCV skin mask / CLAHE",
+            "opencl_bilateral_used": beauty_stats.get("opencl_bilateral_used",False),
+            "opencl_device": beauty_stats.get("opencl_device",""),
         },
         "detail_restore": {
             "enabled": detail_succeeded, "requested": detail_requested,
