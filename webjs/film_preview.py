@@ -23,6 +23,8 @@ from film_ai_detail import restore_preview_frame, ai_source_dimensions
 
 
 def render_preview(job: dict, output: Path) -> dict:
+    from film_video2x import only_settings
+    job = only_settings(job)
     input_id = str(job.get("input_id") or "")
     if not re.fullmatch(r"[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)", input_id):
         raise ValueError("Предпросмотр доступен для импортированного файла.")

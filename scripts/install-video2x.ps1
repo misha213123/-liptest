@@ -4,13 +4,13 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$api = 'https://api.github.com/repos/k4yt3x/video2x/releases/latest'
+$api = 'https://api.github.com/repos/k4yt3x/video2x/releases/tags/6.4.0'
 $headers = @{
     'User-Agent' = 'AutoClipper-Video2X-Installer'
     'Accept' = 'application/vnd.github+json'
 }
 
-Write-Host 'Checking official Video2X GitHub release...' -ForegroundColor Cyan
+Write-Host 'Checking official Video2X 6.4.0 release...' -ForegroundColor Cyan
 $release = Invoke-RestMethod -Uri $api -Headers $headers
 $asset = $release.assets |
     Where-Object { $_.name -eq 'video2x-windows-amd64.zip' } |
@@ -34,7 +34,7 @@ Write-Host ('Downloading Video2X CLI ' + $release.tag_name +
 Invoke-WebRequest -Uri $downloadUrl -OutFile $archive -UseBasicParsing
 
 if ((-not (Test-Path -LiteralPath $archive)) -or
-    (Get-Item -LiteralPath $archive).Length -lt 1000000) {
+    (Get-Item -LiteralPath $archive).Length -ne [long]$asset.size) {
     throw 'Video2X download is missing or incomplete.'
 }
 

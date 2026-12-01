@@ -552,89 +552,19 @@
           <div><label for="blurStrength">Размытие: <span id="blurStrengthValue">35</span></label><input id="blurStrength" type="range" min="1" max="80" value="35" disabled></div>
         </div>
         <p class="hint">При одинаковом формате кадра и холста (например 5:4) весь очищенный исходник помещается в холст без растягивания, а свободные поля размываются. При разных форматах сохраняется выбранное кадрирование.</p>
-        <div class="card" style="margin:18px 0 0;background:#162524;border-color:#3d645a">
-          <h2>Профессиональная цветокоррекция</h2>
-          <p class="hint">Живое изображение без нейросетевого апскейла. HDR / 8K в названии — визуальный эффект, не настоящий HDR или 8K. Плавность и разрешение остаются выбранными отдельно.</p>
-          <div class="color-gallery grade-gallery" aria-label="Пресеты цветокоррекции">
-            <button type="button" class="color-option secondary" data-grade="ultra_hdr" aria-pressed="true"><span class="grade-swatch" aria-hidden="true"></span><strong>Ultra HDR Cinema</strong><small>Живой свет, мягкие тени и объём</small></button>
-            <button type="button" class="color-option secondary" data-grade="vivid_8k" aria-pressed="false"><span class="grade-swatch" aria-hidden="true"></span><strong>Vivid 8K Look</strong><small>Яркие цвета и чёткие текстуры</small></button>
-            <button type="button" class="color-option secondary" data-grade="cinema_pro" aria-pressed="false"><span class="grade-swatch" aria-hidden="true"></span><strong>Cinema Contrast</strong><small>Глубина и спокойные киноцвета</small></button>
-            <button type="button" class="color-option secondary" data-grade="natural_hd" aria-pressed="false"><span class="grade-swatch" aria-hidden="true"></span><strong>Natural Ultra HD</strong><small>Естественная кожа и детализация</small></button>
-            <button type="button" class="color-option secondary" data-grade="dark_recovery" aria-pressed="false"><span class="grade-swatch" aria-hidden="true"></span><strong>Dark Scene Recovery</strong><small>Больше деталей в тёмных сценах</small></button>
-          </div>
-          <div class="grade-current" id="gradeCurrent">Ultra HDR Cinema · SDR</div>
-          <div class="card" style="margin:12px 0;padding:12px;border-color:#94613a;background:#32241e">
-            <h2>Ultra HD AI Cinema · Pro Color</h2>
-            <label class="toggle"><input id="proColor" type="checkbox"> Профессиональная цветокоррекция</label>
-            <p class="hint">Lift / Gamma / Gain по RGB, температурный баланс, тональные кривые, выборочная коррекция оттенков. Локальная 3D LUT и адаптивная резкость.</p>
-            <label for="proLook">Цель автоцвета</label><select id="proLook"><option value="natural">Естественное кино</option><option value="vivid">Живое и яркое</option><option value="cinema">Кинематографическое</option><option value="dark">Восстановление тёмных сцен</option></select>
-            <button type="button" id="proAi" style="margin-top:8px;width:100%">OpenAI · настроить по кадрам</button>
-            <p class="hint" id="proAiStatus" role="status">Отправляет до 3 уменьшенных кадров через существующий OpenAI API-ключ. Платно, только по нажатию. Повторный идентичный анализ из кэша.</p>
-            <div class="grid2" style="margin-top:10px"><button type="button" class="secondary" id="proSolo">Только Pro Color</button><button type="button" class="secondary" id="proReset">Сбросить Pro Color</button></div>
-            <details style="margin-top:10px"><summary>Ручная настройка цвета · 19 параметров</summary>
-              <svg id="proCurveGraph" viewBox="0 0 240 96" style="width:100%;max-height:120px;background:#1a1718;margin:8px 0"><path d="M5 91L235 5" stroke="#777" stroke-dasharray="4 4" fill="none"/><polyline id="proCurveLine" points="5,91 62.5,69.5 120,48 177.5,26.5 235,5" stroke="#ffb16d" stroke-width="2" fill="none"/></svg>
-              <div class="grid2"><div><label for="pro_lift_r">Тени · Lift R <strong id="pro_lift_rVal">0</strong></label><input id="pro_lift_r" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_lift_g">Тени · Lift G <strong id="pro_lift_gVal">0</strong></label><input id="pro_lift_g" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_lift_b">Тени · Lift B <strong id="pro_lift_bVal">0</strong></label><input id="pro_lift_b" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_mid_r">Полутона · Gamma R <strong id="pro_mid_rVal">0</strong></label><input id="pro_mid_r" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_mid_g">Полутона · Gamma G <strong id="pro_mid_gVal">0</strong></label><input id="pro_mid_g" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_mid_b">Полутона · Gamma B <strong id="pro_mid_bVal">0</strong></label><input id="pro_mid_b" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_gain_r">Света · Gain R <strong id="pro_gain_rVal">0</strong></label><input id="pro_gain_r" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_gain_g">Света · Gain G <strong id="pro_gain_gVal">0</strong></label><input id="pro_gain_g" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_gain_b">Света · Gain B <strong id="pro_gain_bVal">0</strong></label><input id="pro_gain_b" type="range" min="-30" max="30" value="0"></div>
-<div><label for="pro_temperature">Температура <strong id="pro_temperatureVal">0</strong></label><input id="pro_temperature" type="range" min="-100" max="100" value="0"></div>
-<div><label for="pro_tint">Tint · зелёный / пурпурный <strong id="pro_tintVal">0</strong></label><input id="pro_tint" type="range" min="-100" max="100" value="0"></div>
-<div><label for="pro_curve_low">Кривая · тени <strong id="pro_curve_lowVal">0</strong></label><input id="pro_curve_low" type="range" min="-25" max="25" value="0"></div>
-<div><label for="pro_curve_mid">Кривая · полутона <strong id="pro_curve_midVal">0</strong></label><input id="pro_curve_mid" type="range" min="-25" max="25" value="0"></div>
-<div><label for="pro_curve_high">Кривая · света <strong id="pro_curve_highVal">0</strong></label><input id="pro_curve_high" type="range" min="-25" max="25" value="0"></div>
-<div><label for="pro_hue_red">Hue vs Hue · красный / кожа <strong id="pro_hue_redVal">0</strong></label><input id="pro_hue_red" type="range" min="-25" max="25" value="0"></div>
-<div><label for="pro_hue_green">Hue vs Hue · зелёный <strong id="pro_hue_greenVal">0</strong></label><input id="pro_hue_green" type="range" min="-25" max="25" value="0"></div>
-<div><label for="pro_hue_blue">Hue vs Hue · синий <strong id="pro_hue_blueVal">0</strong></label><input id="pro_hue_blue" type="range" min="-25" max="25" value="0"></div>
-<div><label for="pro_sat">Насыщенность <strong id="pro_satVal">10</strong></label><input id="pro_sat" type="range" min="-50" max="50" value="10"></div>
-<div><label for="pro_sharp">Чёткость <strong id="pro_sharpVal">45</strong></label><input id="pro_sharp" type="range" min="0" max="100" value="45"></div></div>
-            </details>
-            <label class="toggle" style="margin-top:12px"><input id="proNeural" type="checkbox"> Real-ESRGAN · AI Ultra HD при экспорте</label>
-            <label class="toggle"><input id="proNeuralPreview" type="checkbox" disabled> AI-обработка одного кадра предпросмотра (медленнее)</label>
-            <div><label for="proNeuralStrength">Сила восстановления <strong id="proNeuralStrengthVal">60%</strong></label><input id="proNeuralStrength" type="range" min="0" max="100" value="60" disabled></div>
-            <p class="hint">Real-ESRGAN — отдельная локальная модель, не Wink. Требует установки, отключает Aniflow; существующее ограничение экспорта — Full HD и клипы до 30 секунд. Может быть медленным на GTX 1650.</p>
-          </div>
-          <div class="card" style="margin:12px 0;padding:12px">
-            <h2>Aniflow · GPU-детализация</h2>
-            <p class="hint">Оригинальные цепочки шейдеров Aniflow. FSRCNNX — для фильмов и сериалов, Anime4K — для анимации. Сохранены наши кадрирование, 60 FPS, LUT и субтитры.</p>
-            <label for="aniflowMode">Улучшение изображения</label><select id="aniflowMode"><option value="off" selected>Обычный Lanczos · без GPU-шейдеров</option><optgroup label="Фильмы / сериалы"><option value="fsrcnn_fast">FSRCNNX x2 8 + Krig · быстрый</option><option value="fsrcnn_hq">FSRCNNX x2 16 + Krig · качество</option><option value="fsrcnn_sharp">FSRCNNX x2 16 + Krig + Sharpen</option></optgroup><optgroup label="Анимация"><option value="anime_a">Anime4K A · 1080p</option><option value="anime_b">Anime4K B · мягкий источник</option><option value="anime_c">Anime4K C · шумный источник</option><option value="anime_aa">Anime4K A+A · тяжёлый</option><option value="anime_bb">Anime4K B+B · тяжёлый</option><option value="anime_ca">Anime4K C+A · тяжёлый</option><option value="anime_aa_sharp">Anime4K A+A + Sharpen · тяжёлый</option><option value="anime_a_sharp">Anime4K A + Sharpen</option></optgroup></select>
-            <label class="toggle" style="margin-top:10px"><input id="aniflowDeband" type="checkbox"> Deband · сглаживать полосы цветовых переходов</label>
-            <div class="grid2" style="margin-top:10px"><button type="button" class="secondary" id="aniflowFast">FSRCNNX Fast + Clean Pop</button><button type="button" class="secondary" id="aniflow4k">4K · FSRCNNX HQ</button></div>
-            <p class="hint">При первом запуске скачиваются только выбранные шейдеры. Требуется NVIDIA Vulkan и FFmpeg с libplacebo. При ошибке переключись на Lanczos. 4K повышает выходное разрешение, но не гарантирует нативных деталей 4K.</p>
-            <p class="hint">Источник: <a href="https://github.com/DailyDana/Aniflow" target="_blank" rel="noopener">Aniflow — Daily Dana (MIT)</a>. FSRCNNX/Krig — LGPL-3.0, Anime4K — MIT, Adaptive Sharpen — BSD-2-Clause; лицензии сохраняются.</p>
-          </div>
-          <div class="card" style="margin:12px 0;padding:12px">
-            <h2>Библиотека LUT · 68 готовых пресетов</h2>
-            <p class="hint">Оригинальные .cube с GitHub. Выбранный файл скачивается один раз и проверяется. LUT работает поверх текущей цветокоррекции.</p>
-            <label for="lutChoice">Готовый LUT</label><select id="lutChoice"><option value="off">Без LUT</option><optgroup label="Aniflow · MIT"><option value="aniflow_anime_boost">Anime Boost</option><option value="aniflow_bleach">Bleach</option><option value="aniflow_clean_pop">Clean Pop</option><option value="aniflow_cool_night">Cool Night</option><option value="aniflow_crisp">Crisp</option><option value="aniflow_faded_film">Faded Film</option><option value="aniflow_mono_neutral">Mono Neutral</option><option value="aniflow_mono_warm">Mono Warm</option><option value="aniflow_print_warm">Print Warm</option><option value="aniflow_retro_90s">Retro 90s</option><option value="aniflow_soft_pastel">Soft Pastel</option><option value="aniflow_teal_orange">Teal Orange</option><option value="aniflow_vivid">Vivid</option><option value="aniflow_warm_evening">Warm Evening</option></optgroup><optgroup label="Slay Cinematic · CC BY 4.0"><option value="slay_3413ae50f42d">Cinematic / slay amber</option><option value="slay_b5b22b8c7022">Cinematic / slay fade</option><option value="slay_d4457d962ec8">Cinematic / slay neon</option><option value="slay_546e5b1f19bf">Cinematic / slay film</option><option value="slay_930281ea509e">Cinematic / slay portrait</option></optgroup><optgroup label="Striped Purple · MIT"><option value="striped_5a6709722990">Avant Garde / Amber Haze</option><option value="striped_31263a97fc9a">Avant Garde / Arcade Dayz</option><option value="striped_fbf1d102a8a8">Avant Garde / Blow Me Down</option><option value="striped_8b025c201940">Avant Garde / Caramel Plum Cake</option><option value="striped_5f2540e7cd07">Avant Garde / Cherry Champagne</option><option value="striped_2e140b3680f9">Avant Garde / Pendleton</option><option value="striped_43c8e20f5aa0">Avant Garde / Polaroid Mint Cream</option><option value="striped_6fb33232fc22">Avant Garde / Sugar Plums</option><option value="striped_53bcbd6b9d3e">Avant Garde / Turquoise</option><option value="striped_a73c8e766cfe">Avant Garde / Veggie Crisps</option><option value="striped_99a18a3ea6a5">Avant Garde / Woelfelly Neon</option><option value="striped_877798374915">Cinema Through The Ages / 1910s</option><option value="striped_43e2c4cc4656">Cinema Through The Ages / 1920s</option><option value="striped_18659dc36dea">Cinema Through The Ages / 1930s</option><option value="striped_f1da17bac431">Cinema Through The Ages / 1940s</option><option value="striped_3c84f72aa052">Cinema Through The Ages / 1950s</option><option value="striped_e5b88e571b40">Cinema Through The Ages / 1960s</option><option value="striped_68831626fd3a">Cinema Through The Ages / 1970s</option><option value="striped_aed192a54c04">Cinema Through The Ages / 1980_s</option><option value="striped_410a32128d1f">Drink it in! / Aricha Blend</option><option value="striped_644cec6ddbb5">Drink it in! / Blue Lagoon</option><option value="striped_e15e5f740d10">Drink it in! / Horchata</option><option value="striped_97e75c858a19">Drink it in! / Vanilla Bean</option><option value="striped_ea5c32fc9b10">Film Simulations / Infrared 2</option><option value="striped_1c32ace0c10f">Film Simulations / Infrared</option><option value="striped_d6f85113ee95">Film Simulations / Lomochrome Purple 2</option><option value="striped_cff96706f222">Film Simulations / Lomochrome Purple 3</option><option value="striped_6f486e2a3549">Film Simulations / Lomochrome Purple 4</option><option value="striped_a7995c2654a2">Film Simulations / Lomochrome Purple 5</option><option value="striped_b1dfab39b6fc">Film Simulations / Lomochrome Purple</option><option value="striped_832ba78ca9cc">MISC / Grey Matter</option><option value="striped_eeb25ba4b040">Scenic Moods / December Greens</option><option value="striped_7dc0b591884e">Scenic Moods / Emerald Malaise</option><option value="striped_391c9dc448db">Scenic Moods / Irish Uprising</option><option value="striped_82a104ad5137">Scenic Moods / Philly Fog</option><option value="striped_f7ec17ee9924">Scenic Moods / Sea Turtle</option><option value="striped_33633efb5de7">Scenic Moods / Seagull Cove</option><option value="striped_7c2d4a642f27">Scenic Moods / Snowy Blues</option><option value="striped_e2858335473d">Scenic Moods / Spring Water</option><option value="striped_7bfcd9155d7e">Scenic Moods / Teal Embers</option><option value="striped_d7c50afa6160">Scenic Moods / Teal Supreme</option><option value="striped_fd70fbe242c6">Zoology / Ara</option><option value="striped_ad18554b5725">Zoology / Boa</option><option value="striped_6b7b714a1d66">Zoology / Dodo</option><option value="striped_7947bd67ebbb">Zoology / Great Auk</option><option value="striped_a01e74be12d2">Zoology / Kraken</option><option value="striped_6347c60c2973">Zoology / Lobster</option><option value="striped_6921604862fa">Zoology / Moa</option><option value="striped_7cece09e0d01">Zoology / Tiger</option></optgroup></select>
-            <div class="grid2" style="margin-top:10px">
-              <div><label for="lutStrength">Интенсивность LUT <strong id="lutStrengthVal">50%</strong></label><input id="lutStrength" type="range" min="0" max="100" value="50" disabled></div>
-              <div><label for="casStrength">Адаптивная резкость CAS <strong id="casStrengthVal">0%</strong></label><input id="casStrength" type="range" min="0" max="100" value="0"></div>
-            </div>
-            <p class="hint" id="lutCredit">Источники: <a href="https://github.com/stripedpurple/color-grading-luts" target="_blank" rel="noopener">Striped Purple (MIT)</a> и <a href="https://github.com/slaycamera/luts" target="_blank" rel="noopener">slay (CC BY 4.0)</a>. При публикации с LUT slay укажи: LUTs: slay — https://www.slaycamera.com/ (CC BY 4.0; intensity adjusted).</p>
-            <button type="button" class="secondary" id="neutralLutBase">Нейтральная база + CAS 25%</button>
-            <p class="hint">Нейтральная база отключает дополнительную цветокоррекцию и оставляет выбранный LUT. CAS повышает локальную чёткость, но не восстанавливает потерянные детали.</p>
-          </div>
-          <label class="toggle"><input id="gradeAdaptive" type="checkbox" checked> Автоэкспозиция по всему клипу · без скачков яркости</label>
-          <p class="hint">Оценивает несколько кадров и использует постоянную поправку для всего клипа. Без API.</p>
-          <button id="smoothPresetBtn" type="button" class="secondary" style="width:100%;padding:10px">Сбросить цвет на Ultra HDR Cinema</button>
-          <div class="grid2" style="margin-top:14px">
-            <div><label for="saturation">Насыщенность <strong id="satVal">1.16</strong></label><input type="range" id="saturation" min=".50" max="2.50" step=".01" value="1.16"></div>
-            <div><label for="contrast">Контрастность <strong id="contrastVal">1.08</strong></label><input type="range" id="contrast" min=".50" max="1.80" step=".01" value="1.08"></div>
-            <div><label for="gradeBrightness">Яркость <strong id="gradeBrightnessVal">+5%</strong></label><input id="gradeBrightness" type="range" min="-20" max="25" value="5"></div>
-            <div><label for="gradeGamma">Гамма <strong id="gradeGammaVal">1.12</strong></label><input id="gradeGamma" type="range" min=".60" max="1.60" step=".01" value="1.12"></div>
-            <div><label for="gradeShadows">Осветление теней <strong id="gradeShadowsVal">20%</strong></label><input id="gradeShadows" type="range" min="0" max="40" value="20"></div>
-            <div><label for="gradeHighlights">Смягчение светов <strong id="gradeHighlightsVal">15%</strong></label><input id="gradeHighlights" type="range" min="0" max="40" value="15"></div>
-            <div><label for="gradeClarity">Микроконтраст <strong id="gradeClarityVal">25%</strong></label><input id="gradeClarity" type="range" min="0" max="100" value="25"></div>
-            <div><label for="gradeTone">Цветовой тон</label><select id="gradeTone"><option value="neutral">Нейтральный</option><option value="warm">Тёплый</option><option value="cool">Холодный</option></select></div>
-            <div><label for="removeGrain">Шумоподавление (бережное) <strong id="removeGrainVal">10%</strong></label><input id="removeGrain" type="range" min="0" max="100" step="1" value="10"></div>
-            <div><label for="removeBlur">Резкость текстур <strong id="removeBlurVal">70%</strong></label><input id="removeBlur" type="range" min="0" max="100" step="1" value="70"></div>
-          </div>
-          <p class="hint" id="outputHint">Для мягкого исходника оставь шумоподавление на 0–10%. Резкость улучшает видимые края, но не восстанавливает утраченные пиксели. 0% отключает соответствующий фильтр.</p>
+        <div class="card" style="margin:18px 0 0;border-color:#94613a;background:#32241e">
+          <h2>Video2X · AI 4K</h2>
+          <p class="hint">Один движок улучшения вместо цветовых фильтров, LUT, CAS и Aniflow. Исходные цвета сохраняются. Video2X работает локально через Vulkan, без API.</p>
+          <label for="video2xModel">Модель улучшения</label>
+          <select id="video2xModel">
+            <option value="realesrgan-plus" selected>Real-ESRGAN Plus · фильмы и сериалы (x4)</option>
+            <option value="realesr-animevideov3">Real-ESRGAN AnimeVideo · анимация (x2)</option>
+            <option value="off">Без AI · исходное сравнение</option>
+          </select>
+          <p class="hint">Сохраняется существующая интерполяция движения. Субтитры накладываются после AI-апскейла. Выходной размер задаётся выше. Нативное качество 4K не гарантируется.</p>
+          <button type="button" class="secondary" id="video2xTest">Тест Video2X · первые 5 секунд отрезка</button>
+          <p id="video2xStatus" class="hint" role="status">Для оценки AI используй короткий тест или полный рендер. Обычная миниатюра показывает только кадрирование и оформление, без Video2X.</p>
+          <p class="hint">Установка: официальный CLI 6.4.0 через scripts/install-video2x.ps1. <a href="https://github.com/k4yt3x/video2x" target="_blank" rel="noopener">Video2X на GitHub</a>. Если GPU-обработка не завершится, задача покажет ошибку, а не подменит результат обычным апскейлом.</p>
         </div>
       </section>
       <section class="card studio-actions" aria-label="Рендер и очередь">
@@ -686,8 +616,8 @@
           </div>
         </div>
         <div class="grid2" style="margin-top:10px">
-          <button id="beforeColorBtn" type="button" class="secondary">До обработки</button>
-          <button id="afterColorBtn" type="button">После обработки</button>
+          <button id="beforeColorBtn" type="button" class="secondary" hidden>До обработки</button>
+          <button id="afterColorBtn" type="button" hidden>После обработки</button>
         </div>
         <button id="previewBtn" type="button" class="secondary" style="width:100%;margin-top:10px">Обновить кадр с фильтрами</button>
         <div id="previewStatus" class="status muted" role="status">Выбери кадр и перетащи субтитры мышкой прямо по миниатюре. Размер и регистр настраиваются слева. Текст до распознавания речи — пример.</div>
@@ -905,159 +835,16 @@ function updateSize(){
 ['size','ratio','fps'].forEach(id=>{
   $(id).onchange=()=>{updateSize();if(id==='ratio')scheduleFilmPreview()}
 });
-const professionalGrades={"ultra_hdr":{"label":"Ultra HDR Cinema","description":"Живой свет, мягкие тени и объём","gamma":1.12,"brightness":0.05,"contrast":1.15,"saturation":1.2,"grade_shadows":20,"grade_highlights":15,"grade_clarity":25,"remove_grain":5,"remove_blur":55,"color_tone":"neutral"},"vivid_8k":{"label":"Vivid 8K Look","description":"Яркие цвета и чёткие текстуры","gamma":1.09,"brightness":0.045,"contrast":1.2,"saturation":1.3,"grade_shadows":15,"grade_highlights":20,"grade_clarity":35,"remove_grain":4,"remove_blur":65,"color_tone":"neutral"},"cinema_pro":{"label":"Cinema Contrast","description":"Глубина и спокойные киноцвета","gamma":1.05,"brightness":0.015,"contrast":1.2,"saturation":1.1,"grade_shadows":8,"grade_highlights":20,"grade_clarity":15,"remove_grain":5,"remove_blur":45,"color_tone":"warm"},"natural_hd":{"label":"Natural Ultra HD","description":"Естественная кожа и детализация","gamma":1.04,"brightness":0.02,"contrast":1.07,"saturation":1.08,"grade_shadows":8,"grade_highlights":10,"grade_clarity":15,"remove_grain":4,"remove_blur":45,"color_tone":"neutral"},"dark_recovery":{"label":"Dark Scene Recovery","description":"Больше деталей в тёмных сценах","gamma":1.23,"brightness":0.07,"contrast":1.08,"saturation":1.13,"grade_shadows":35,"grade_highlights":20,"grade_clarity":18,"remove_grain":10,"remove_blur":40,"color_tone":"neutral"}};
-let currentGrade='ultra_hdr';
 function imageSettings(){
   return {
-    clean_hd:true, enhance:true, grade_preset:currentGrade,
-    grade_adaptive:$('gradeAdaptive').checked,
-    pro_color:$('proColor').checked,pro_values:readProValues(),
-    aniflow_mode:$('aniflowMode').value,aniflow_deband:$('aniflowDeband').checked,
-    lut_id:$('lutChoice').value,lut_strength:Number($('lutStrength').value),
-    cas_strength:Number($('casStrength').value),
-    gamma:Number($('gradeGamma').value),brightness:Number($('gradeBrightness').value)/100,
-    grade_shadows:Number($('gradeShadows').value),grade_highlights:Number($('gradeHighlights').value),
-    grade_clarity:Number($('gradeClarity').value),
-    saturation:Number($('saturation').value),
-    contrast:Number($('contrast').value),
-    remove_grain:Number($('removeGrain').value),
-    remove_blur:Number($('removeBlur').value),
-    color_tone:$('gradeTone').value,
-    face_beauty:false,smart_colors:false,
-    ai_detail_restore:$('proNeural').checked,ai_detail_preview:$('proNeural').checked&&$('proNeuralPreview').checked,
-    ai_detail_strength:Number($('proNeuralStrength').value),ai_detail_model:'realesrgan-x4plus',ai_detail_tile:64,ai_detail_speed:'balanced',
-    video2x_upscale:'off',video2x_rife:1
+    video2x_only:true,video2x_upscale:$('video2xModel').value,video2x_rife:1,
+    clean_hd:false,enhance:false,remove_grain:0,remove_blur:0,
+    face_beauty:false,smart_colors:false,ai_detail_restore:false,ai_detail_preview:false
   };
 }
-function refreshImageLabels(){
-  $('satVal').textContent=Number($('saturation').value).toFixed(2);
-  $('contrastVal').textContent=Number($('contrast').value).toFixed(2);
-  for(const id of ['removeGrain','removeBlur','gradeShadows','gradeHighlights','gradeClarity'])$(id+'Val').textContent=$(id).value+'%';
-  $('gradeGammaVal').textContent=Number($('gradeGamma').value).toFixed(2);
-  const brightness=Number($('gradeBrightness').value);
-  $('gradeBrightnessVal').textContent=(brightness>0?'+':'')+brightness+'%';
-}
-function displayGrade(){
-  $('gradeCurrent').textContent=(professionalGrades[currentGrade]?.label||'Свои настройки')+' · SDR';
-  document.querySelectorAll('[data-grade]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.grade===currentGrade)));
-}
-function applyGrade(key,showMessage=true){
-  const g=professionalGrades[key];if(!g)return;
-  currentGrade=key;
-  for(const [id,value] of Object.entries({
-    saturation:g.saturation,contrast:g.contrast,removeGrain:g.remove_grain,removeBlur:g.remove_blur,
-    gradeBrightness:Math.round(g.brightness*100),gradeGamma:g.gamma,gradeShadows:g.grade_shadows,
-    gradeHighlights:g.grade_highlights,gradeClarity:g.grade_clarity,gradeTone:g.color_tone
-  }))$(id).value=String(value);
-  refreshImageLabels();displayGrade();scheduleFilmPreview();
-  if(showMessage)status('renderStatus','Пресет '+g.label+' применён. Разрешение и FPS сохранены.');
-}
-document.querySelectorAll('[data-grade]').forEach(btn=>btn.onclick=()=>applyGrade(btn.dataset.grade));
-$('smoothPresetBtn').onclick=()=>applyGrade('ultra_hdr');
-for(const id of ['saturation','contrast','removeGrain','removeBlur','gradeBrightness','gradeGamma','gradeShadows','gradeHighlights','gradeClarity','gradeTone']){
-  $(id).oninput=()=>{currentGrade='custom';refreshImageLabels();displayGrade();};
-  $(id).onchange=()=>{currentGrade='custom';refreshImageLabels();displayGrade();scheduleFilmPreview();};
-}
-$('gradeAdaptive').onchange=scheduleFilmPreview;
-const proSpecs={"lift_r":[-30,30,0],"lift_g":[-30,30,0],"lift_b":[-30,30,0],"mid_r":[-30,30,0],"mid_g":[-30,30,0],"mid_b":[-30,30,0],"gain_r":[-30,30,0],"gain_g":[-30,30,0],"gain_b":[-30,30,0],"temperature":[-100,100,0],"tint":[-100,100,0],"curve_low":[-25,25,0],"curve_mid":[-25,25,0],"curve_high":[-25,25,0],"hue_red":[-25,25,0],"hue_green":[-25,25,0],"hue_blue":[-25,25,0],"sat":[-50,50,10],"sharp":[0,100,45]};
-function readProValues(){
-  return Object.fromEntries(Object.keys(proSpecs).map(k=>[k,Number($('pro_'+k).value)]));
-}
-function refreshProColor(){
-  const enabled=$('proColor').checked;
-  for(const key of Object.keys(proSpecs)){
-    $('pro_'+key).disabled=!enabled;
-    $('pro_'+key+'Val').textContent=$('pro_'+key).value;
-  }
-  const v=readProValues();
-  const pts=[[5,91],...[['curve_low',.25],['curve_mid',.5],['curve_high',.75]].map(([k,x])=>[5+230*x,91-86*Math.max(0,Math.min(1,x+v[k]/200))]),[235,5]];
-  $('proCurveLine').setAttribute('points',pts.map(x=>x.join(',')).join(' '));
-  $('proNeuralPreview').disabled=$('proNeuralStrength').disabled=!$('proNeural').checked;
-  $('proNeuralStrengthVal').textContent=$('proNeuralStrength').value+'%';
-}
-function resetProValues(){
-  for(const [k,spec] of Object.entries(proSpecs))$('pro_'+k).value=spec[2];
-}
-function soloProColor(){
-  $('proColor').checked=true;$('lutChoice').value='off';
-  $('neutralLutBase').click();$('casStrength').value=0;
-  refreshLutLabels();refreshProColor();scheduleFilmPreview();
-}
-$('proColor').onchange=()=>{refreshProColor();scheduleFilmPreview();};
-$('proReset').onclick=()=>{resetProValues();refreshProColor();scheduleFilmPreview();};
-$('proSolo').onclick=soloProColor;
-for(const key of Object.keys(proSpecs)){
-  $('pro_'+key).oninput=refreshProColor;
-  $('pro_'+key).onchange=scheduleFilmPreview;
-}
-$('proNeural').onchange=()=>{
-  if($('proNeural').checked){
-    $('aniflowMode').value='off';$('aniflowDeband').checked=false;
-    $('size').value='1080';updateSize();
-  }else $('proNeuralPreview').checked=false;
-  refreshProColor();scheduleFilmPreview();
+$('video2xModel').onchange=()=>{
+  status('video2xStatus',$('video2xModel').value==='off'?'AI отключён: обычный экспорт для сравнения.':'Video2X будет применён при рендере. Для проверки запусти тест 5 секунд.');
 };
-$('proNeuralPreview').onchange=scheduleFilmPreview;
-$('proNeuralStrength').oninput=refreshProColor;
-$('proNeuralStrength').onchange=scheduleFilmPreview;
-$('proAi').onclick=async()=>{
-  if(!uploadedId)return status('proAiStatus','Сначала импортируй локальное видео.');
-  const input_id=uploadedId,start=timestamp($('start').value),end=timestamp($('end').value),look=$('proLook').value;
-  if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end-start>300)return status('proAiStatus','Выбери корректный отрезок до 5 минут.');
-  if(!confirm('Отправить до трёх кадров в OpenAI для платной настройки цвета?'))return;
-  $('proAi').disabled=true;status('proAiStatus','OpenAI анализирует кадры…');
-  try{
-    const response=await fetch('/api/film/pro-color',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input_id,start,end,look})});
-    const result=await response.json();
-    if(!response.ok||!result.ok)throw Error(result.error||'Ошибка анализа');
-    if(uploadedId!==input_id||timestamp($('start').value)!==start||timestamp($('end').value)!==end)throw Error('Исходник или таймкоды изменились; настройки не применены.');
-    for(const [key,[min,max]] of Object.entries(proSpecs)){
-      const v=result.values?.[key];
-      if(typeof v!=='number'||!Number.isFinite(v)||v<min||v>max)throw Error('Некорректный ответ модели.');
-    }
-    for(const key of Object.keys(proSpecs))$('pro_'+key).value=result.values[key];
-    soloProColor();
-    status('proAiStatus','Настройки применены: '+result.model+(result.cached?' · из кэша, без нового API-запроса':' · анализ кадров завершён')+'. Можно сохранить шаблон.');
-  }catch(e){status('proAiStatus','Ошибка: '+e.message);}
-  finally{$('proAi').disabled=false;}
-};
-refreshProColor();
-$('aniflowMode').onchange=()=>{if($('aniflowMode').value!=='off'){$('proNeural').checked=false;$('proNeuralPreview').checked=false;refreshProColor();}scheduleFilmPreview();};
-$('aniflowDeband').onchange=()=>{if($('aniflowDeband').checked){$('proNeural').checked=false;$('proNeuralPreview').checked=false;refreshProColor();}scheduleFilmPreview();};
-$('aniflowFast').onclick=()=>{
-  $('proNeural').checked=false;$('proNeuralPreview').checked=false;refreshProColor();
-  $('aniflowMode').value='fsrcnn_fast';$('aniflowDeband').checked=true;
-  $('lutChoice').value='aniflow_clean_pop';$('lutStrength').value=65;
-  $('neutralLutBase').click();$('casStrength').value=0;
-  refreshLutLabels();scheduleFilmPreview();
-};
-$('aniflow4k').onclick=()=>{
-  $('aniflowFast').click();
-  $('aniflowMode').value='fsrcnn_hq';$('size').value='2160';
-  updateSize();scheduleFilmPreview();
-};
-function refreshLutLabels(){
-  $('lutStrengthVal').textContent=$('lutStrength').value+'%';
-  $('casStrengthVal').textContent=$('casStrength').value+'%';
-  $('lutStrength').disabled=$('lutChoice').value==='off';
-}
-$('lutChoice').onchange=()=>{
-  refreshLutLabels();
-  if(uploadedId)status('previewStatus','Подготавливаю LUT. При первом выборе требуется интернет.');
-  scheduleFilmPreview();
-};
-for(const id of ['lutStrength','casStrength']){
-  $(id).oninput=refreshLutLabels;
-  $(id).onchange=scheduleFilmPreview;
-}
-$('neutralLutBase').onclick=()=>{
-  currentGrade='custom';
-  for(const [id,value] of Object.entries({saturation:1,contrast:1,gradeBrightness:0,gradeGamma:1,
-    gradeShadows:0,gradeHighlights:0,gradeClarity:0,gradeTone:'neutral',removeGrain:0,removeBlur:0,casStrength:25}))$(id).value=String(value);
-  $('gradeAdaptive').checked=false;
-  refreshImageLabels();displayGrade();refreshLutLabels();scheduleFilmPreview();
-};
-refreshLutLabels();
 $('cancelFilmBtn').onclick=async()=>{
   if(!busy&&!queueRunning)return;
   queueCancelled=true;
@@ -1076,7 +863,7 @@ $('cancelFilmBtn').onclick=async()=>{
   }
 };
 $('fps').value='60';
-applyGrade('ultra_hdr',false);
+$('size').value='2160';
 updateSize();
 const captionThemes={"bold":{"factor":0.074,"bold":true,"color":"#fff","upper":true},"karaoke":{"factor":0.068,"bold":true,"color":"#fff","highlight":"#ffff00"},"cinema":{"factor":0.056,"bold":false,"color":"#fff","font":"Segoe UI"},"minimal":{"factor":0.063,"bold":true,"color":"#fff","font":"Segoe UI"},"boxed":{"factor":0.061,"bold":true,"color":"#fff","box":true},"gold":{"factor":0.074,"bold":true,"color":"#ffd65a","box":false,"font":"Arial","upper":true,"pop":false},"orange":{"factor":0.074,"bold":true,"color":"#ff9c46","box":false,"font":"Arial","upper":true,"pop":false},"mint":{"factor":0.063,"bold":true,"color":"#a7ffcf","box":false,"font":"Segoe UI","upper":false,"pop":false},"ice":{"factor":0.074,"bold":true,"color":"#8ddfff","box":false,"font":"Arial","upper":true,"pop":false},"pink":{"factor":0.074,"bold":true,"color":"#ff9fd6","box":false,"font":"Arial","upper":true,"pop":false},"red":{"factor":0.074,"bold":true,"color":"#ff5e63","box":false,"font":"Arial","upper":true,"pop":false},"purple":{"factor":0.074,"bold":true,"color":"#c4a0ff","box":false,"font":"Arial","upper":true,"pop":false},"outline":{"factor":0.074,"bold":true,"color":"#ffffff","box":false,"font":"Arial","upper":true,"pop":false},"news":{"factor":0.055,"bold":true,"color":"#ffffff","box":true,"font":"Arial","upper":false,"pop":false},"poster":{"factor":0.09,"bold":true,"color":"#fff0c8","box":false,"font":"Arial","upper":true,"pop":false},"serif":{"factor":0.056,"bold":false,"color":"#fff4df","box":false,"font":"Georgia","upper":false,"pop":false},"comic":{"factor":0.074,"bold":true,"color":"#fff26e","box":false,"font":"Arial","upper":true,"pop":false},"pop":{"factor":0.074,"bold":true,"color":"#ffffff","box":false,"font":"Arial","upper":true,"pop":true},"karaoke_orange":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#ff9c46","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_mint":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#8dffc0","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_blue":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#77ccff","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_pink":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#ff91cf","box":false,"font":"Arial","upper":false,"pop":false},"karaoke_red":{"factor":0.068,"bold":true,"color":"#ffffff","highlight":"#ff6868","box":false,"font":"Arial","upper":false,"pop":false}};
 let loadedCaptionFont='', captionFontSequence=0, selectedFace=null, selectedFontAlias='';
@@ -1325,7 +1112,7 @@ async function loadFilmPreview(){
   };
   previewWorking=true;
   $('previewBtn').disabled=true;
-  status('previewStatus','Очищаю кадр и применяю цветокоррекцию...');
+  status('previewStatus','Подготавливаю кадрирование и оформление...');
   try{
     const response=await fetch('/api/film/preview',{
       method:'POST',headers:{'Content-Type':'application/json'},
@@ -1368,7 +1155,7 @@ async function loadFilmPreview(){
         : 'Обрезка по центру. ')+
       (payload.blur_background?'Полосы: '+(result.letterbox_top||0)+' / '+(result.letterbox_bottom||0)+' px. ':'')+
       (result.grade_adaptation?result.grade_adaptation+'. ':'')+
-      'Фильтры FFmpeg применены. '+
+      'Миниатюра без AI-улучшения Video2X. '+
       'Субтитры на JPG — пример оформления.');
   }catch(err){
     status('previewStatus','Ошибка миниатюры: '+err.message);
@@ -1759,8 +1546,6 @@ async function runRenderQueue(items){
   if(items.some(h=>!Number.isFinite(h.start)||!Number.isFinite(h.end)||h.end-h.start<1||h.end-h.start>300))return status('renderStatus','Неверные таймкоды: от 1 секунды до 5 минут.');
   // Snapshot all render settings and the source before starting the queue.
   const jobs=items.map(h=>({h,payload:buildRenderPayload(h.start,h.end)}));
-  if(jobs[0].payload.ai_detail_restore&&(jobs[0].payload.size!==1080||jobs.some(j=>j.h.end-j.h.start>30)))
-    return status('renderStatus','Real-ESRGAN: выбери Full HD и отрезки до 30 секунд или отключи AI Ultra HD.');
   if(jobs.length>1&&jobs[0].payload.captions&&jobs[0].payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить пакетный рендер?'))return;
   queueRunning=true;queueCancelled=false;busy=true;
   $('renderBtn').disabled=true;updateBatchButtons();
@@ -1797,6 +1582,12 @@ async function runRenderQueue(items){
   }
 }
 $('renderBtn').onclick=()=>runRenderQueue([{start:timestamp($('start').value),end:timestamp($('end').value)}]);
+$('video2xTest').onclick=()=>{
+  const start=timestamp($('start').value),end=timestamp($('end').value);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end-start<1)return status('video2xStatus','Укажи корректный отрезок.');
+  if($('video2xModel').value==='off')return status('video2xStatus','Выбери модель Video2X.');
+  runRenderQueue([{start,end:Math.min(end,start+5),title:'Тест Video2X'}]);
+};
 $('renderSelectedBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)))};
 $('renderAllBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.slice())};
 const panelNames=['Источник видео','ИИ-анализ и моменты','Кадрирование','Субтитры · 39 / 23','Качество и экспорт'];
@@ -1822,11 +1613,7 @@ const fullPresetFields=[
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionSize',
   'captionCase','captionPosition','captionOffset',
-  'aniflowMode','aniflowDeband','lutChoice','lutStrength','casStrength',
-  'gradeAdaptive','saturation','contrast','gradeBrightness','gradeGamma',
-  'gradeShadows','gradeHighlights','gradeClarity','gradeTone','removeGrain','removeBlur',
-  'previewPosition','proColor','proLook','proNeural','proNeuralPreview','proNeuralStrength',
-  ...Object.keys(proSpecs).map(k=>'pro_'+k)
+  'previewPosition','video2xModel'
 ];
 function readFullPresets(){
   try{
@@ -1853,13 +1640,12 @@ function captureFullPreset(){
     const el=$(id);
     controls[id]=el.type==='checkbox'?el.checked:el.value;
   }
-  return {version:1,controls,captionStyle,currentGrade};
+  return {version:1,controls,captionStyle};
 }
 function restoreFullPreset(settings){
   if(!settings||settings.version!==1||!settings.controls)return false;
-  // Older templates must not enable an effect that they never saved.
-  $('proColor').checked=false;$('proNeural').checked=false;$('proNeuralPreview').checked=false;
-  $('proNeuralStrength').value=60;$('proLook').value='natural';resetProValues();
+  // Preserve old layout/caption presets; obsolete enhancement fields are ignored.
+  $('video2xModel').value='realesrgan-plus';
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
     if(el.type==='checkbox'){
@@ -1872,7 +1658,6 @@ function restoreFullPreset(settings){
     }
   }
   if(Object.prototype.hasOwnProperty.call(captionThemes,settings.captionStyle))captionStyle=settings.captionStyle;
-  currentGrade=Object.prototype.hasOwnProperty.call(professionalGrades,settings.currentGrade)?settings.currentGrade:'custom';
   // Update all dependent labels and controls once, without firing unrelated
   // handlers (some of them modify presets or start additional previews).
   $('canvasRatio').disabled=$('blurStrength').disabled=$('letterboxTrim').disabled=!$('blurBackground').checked;
@@ -1880,7 +1665,7 @@ function restoreFullPreset(settings){
   $('previewPositionLabel').textContent=$('previewPosition').value+'%';
   const offset=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(offset>0?'+':'')+offset.toFixed(2)+' с';
-  refreshImageLabels();displayGrade();refreshLutLabels();refreshProColor();refreshFontList();
+  $('video2xModel').onchange();refreshFontList();
   showProcessed=true;
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');

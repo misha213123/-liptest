@@ -29,6 +29,7 @@ from core.streamer_export import ASPECT_PRESETS
 from utils.helpers import get_ffmpeg_path
 from film_video2x import (
     options as video2x_options,
+    only_settings as video2x_only_settings,
     require_binary as require_video2x,
     run_steps as run_video2x,
     upscale_factor as video2x_upscale_factor,
@@ -723,6 +724,7 @@ def ai_detail_finish_filters(source_fps: float, requested_fps: float | None,
 
 
 def render(job: dict) -> dict:
+    job = video2x_only_settings(job)
     if bool(job.get("captions", True)):
         engine = str(job.get("speech_engine") or "local").lower()
         if engine not in ("local", "openai", "openai_max"):
@@ -897,7 +899,7 @@ def render(job: dict) -> dict:
     compose_inline = blur_enabled and not ai_enabled and not detail_requested
     if compose_inline and (render_w, render_h) != (canvas_w, canvas_h):
         vf.append(blur_canvas_filter(render_w, render_h, canvas_w, canvas_h, job.get("blur_strength", 35)))
-    if caption_count and not detail_requested and (not blur_enabled or compose_inline):
+    if caption_count and not detail_requested and not ai_enabled and (not blur_enabled or compose_inline):
         vf.append(_ass_filter(ass))
     vf.append("format=yuv420p")
     beauty_stats = {}
@@ -994,6 +996,8 @@ def render(job: dict) -> dict:
             )
             ai_succeeded = True
         except Exception as err:
+            if job.get("video2x_only") is True:
+                raise RuntimeError("Video2X не завершил AI-обработку: " + str(err)[:700]) from err
             video2x_warning = (
                 "Video2X не завершился, готовый клип будет экспортирован "
                 "обычным FFmpeg (без AI-улучшения и RIFE): " + str(err)[:400]
@@ -1021,13 +1025,17 @@ def render(job: dict) -> dict:
             final_filters.append(interpolator or f"fps={target_fps}")
             if interpolator:
                 print(f"[motion] Fallback FFmpeg motion interpolation {enhanced_info['fps']:.2f} → {target_fps} FPS.", flush=True)
-        if final_filters:
+        if caption_count and not blur_enabled:
+            final_filters.append(_ass_filter(ass))
+        if final_filters or job.get("video2x_only") is True:
             progress("Финальный экспорт MP4", 90)
             normalize_cmd = [
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-i", str(enhanced),
-                "-vf", ",".join(final_filters + ["format=yuv420p"]),
-                "-c:v", "libx264", "-preset", "slow", "-crf", "16",
-                "-c:a", "copy", "-movflags", "+faststart", str(dest),
+                "-i", str(prepared),
+                "-map", "0:v:0", "-map", "1:a:0?", "-t", str(duration),
+                "-vf", ",".join(final_filters + ["setsar=1", "format=yuv420p"]),
+                "-c:v", "libx264", "-preset", "slow", "-crf", "15",
+                "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(dest),
             ]
             encode_accelerated(
                 normalize_cmd, duration, turbo=turbo, timeout=10800,

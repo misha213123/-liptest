@@ -119,6 +119,21 @@ def validate_model_files(executable: str, model: str, multiplier: int) -> Path:
     return root
 
 
+def only_settings(job: dict) -> dict:
+    """A clean Film Studio pipeline; old callers remain backwards compatible."""
+    if job.get("video2x_only") is not True:
+        return job
+    clean = dict(job)
+    for key in ("grade_preset","grade_adaptive","advanced_grade","grade_adaptation",
+                "pro_values","lut_id","lut_strength","cas_strength","grade_clarity"):
+        clean.pop(key,None)
+    clean.update(clean_hd=False,enhance=False,remove_grain=0,remove_blur=0,
+                 pro_color=False,aniflow_mode="off",aniflow_deband=False,
+                 ai_detail_restore=False,ai_detail_preview=False,
+                 face_beauty=False,smart_colors=False,video2x_rife=1)
+    return clean
+
+
 def options(job: dict) -> tuple[str, int]:
     model = str(job.get("video2x_upscale") or "off").strip().lower()
     if model not in MODELS:
@@ -155,6 +170,13 @@ def find_binary() -> str | None:
     for p in candidates:
         if p.is_file():
             return str(p)
+    # The official CLI ZIP can contain a nested directory; PowerShell child
+    # installers cannot change an already-open parent shell's environment.
+    local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "video2x"
+    if local.is_dir():
+        for p in local.rglob("video2x.exe"):
+            if p.is_file():
+                return str(p)
     return None
 
 
@@ -195,7 +217,7 @@ def build_steps(
         raise ValueError("Некорректные настройки Video2X.")
     steps = []
     current = Path(source)
-    common = ["-c", "libx264", "--pix-fmt", "yuv420p", "-e", "crf=16", "-e", "preset=slow"]
+    common = ["-c", "libx264", "--pix-fmt", "yuv420p", "-e", "crf=14", "-e", "preset=fast"]
     if model != "off":
         processor, model_name = MODELS[model]
         target = Path(folder) / "video2x_upscaled.mp4"
