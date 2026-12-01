@@ -182,6 +182,14 @@
     [data-grade="natural_hd"] .grade-swatch{background:linear-gradient(90deg,#333c39,#839285,#c4ad94,#e8d7bf)}
     [data-grade="dark_recovery"] .grade-swatch{background:linear-gradient(90deg,#3b4751,#697e88,#b5a493,#e1d3bb)}
     .grade-current{font-size:12px;color:#ffd2aa;margin:8px 0}
+    .full-preset-box{margin:12px 0;padding:12px;border:1px solid #795034;border-radius:10px;background:#30221d}
+    .full-preset-box h3{margin:0 0 6px;font-size:15px;color:#ffca9b}
+    .full-preset-box .row{align-items:center}
+    .full-preset-box .row input{min-width:0}
+    .full-preset-box button{padding:9px 10px;font-size:12px}
+    .full-preset-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+    .full-preset-actions button{flex:1}
+    .full-preset-box .toggle{font-size:12px;padding:8px}
   </style>
 </head>
 <body>
@@ -623,6 +631,17 @@
         <div class="preview-tools"><button id="editPreviewBtn" type="button">Редактируемый кадр</button><button id="showResultBtn" class="secondary" type="button" disabled>Готовый MP4</button></div>
         <div id="previewFontState" role="status">Шрифт: по шаблону · пример оформления</div>
         <div id="previewFrameMeta" class="hint">Кадр ещё не загружен</div>
+        <div class="full-preset-box">
+          <h3>Мои шаблоны оформления</h3>
+          <p class="hint">Весь внешний вид и параметры экспорта одним пресетом. Исходник и таймкоды не меняются.</p>
+          <label for="fullPresetName">Название нового шаблона</label>
+          <div class="row"><input id="fullPresetName" maxlength="60" placeholder="Например, Сериал 5:4 · 60 FPS"><button id="fullPresetSave" type="button">Сохранить</button></div>
+          <label for="fullPresetSelect" style="margin-top:10px">Сохранённые шаблоны</label>
+          <select id="fullPresetSelect"><option value="">Нет шаблонов</option></select>
+          <div class="full-preset-actions"><button id="fullPresetApply" type="button" disabled>Применить</button><button id="fullPresetUpdate" class="secondary" type="button" disabled>Обновить</button><button id="fullPresetDelete" class="secondary" type="button" disabled>Удалить</button></div>
+          <label class="toggle" style="margin-top:8px"><input id="fullPresetAuto" type="checkbox" disabled> Загружать выбранный шаблон при запуске</label>
+          <p id="fullPresetStatus" class="hint" role="status">Шаблоны сохраняются в этом браузере.</p>
+        </div>
         <div style="margin-top:14px">
           <label for="previewPosition">Какой кадр из выбранного отрезка: <strong id="previewPositionLabel">50%</strong></label>
           <div class="row" style="align-items:center">
@@ -1692,6 +1711,144 @@ panels.forEach((panel,i)=>{
   nav.append(tab);
 });
 openPanel(uploadedId?1:0);
+// Full visual presets intentionally exclude source files, URLs, timecodes,
+// API keys, paid API authorization and AI analysis configuration.
+const fullPresetStorageKey='filmStudioVisualPresetsV1';
+const fullPresetFields=[
+  'ratio','size','fps','renderSpeed','face','faceFocus',
+  'blurBackground','canvasRatio','letterboxTrim','blurStrength',
+  'captions','captionFont','captionWords','captionNoPunctuation','captionSize',
+  'captionCase','captionPosition','captionOffset',
+  'aniflowMode','aniflowDeband','lutChoice','lutStrength','casStrength',
+  'gradeAdaptive','saturation','contrast','gradeBrightness','gradeGamma',
+  'gradeShadows','gradeHighlights','gradeClarity','gradeTone','removeGrain','removeBlur',
+  'previewPosition'
+];
+function readFullPresets(){
+  try{
+    const data=JSON.parse(localStorage.getItem(fullPresetStorageKey)||'{}');
+    if(!data||typeof data!=='object')return {items:[],auto:''};
+    const items=Array.isArray(data.items)?data.items.filter(item=>item&&typeof item.id==='string'&&typeof item.name==='string'&&item.settings&&typeof item.settings==='object').slice(0,100):[];
+    return {items,auto:items.some(item=>item.id===data.auto)?data.auto:''};
+  }catch{return {items:[],auto:''};}
+}
+let fullPresets=readFullPresets();
+function persistFullPresets(next){
+  try{
+    localStorage.setItem(fullPresetStorageKey,JSON.stringify(next));
+    fullPresets=next;
+    return true;
+  }catch{
+    status('fullPresetStatus','Не удалось сохранить: хранилище браузера недоступно или заполнено.');
+    return false;
+  }
+}
+function captureFullPreset(){
+  const controls={};
+  for(const id of fullPresetFields){
+    const el=$(id);
+    controls[id]=el.type==='checkbox'?el.checked:el.value;
+  }
+  return {version:1,controls,captionStyle,currentGrade};
+}
+function restoreFullPreset(settings){
+  if(!settings||settings.version!==1||!settings.controls)return false;
+  for(const id of fullPresetFields){
+    const el=$(id),value=settings.controls[id];
+    if(el.type==='checkbox'){
+      if(typeof value==='boolean')el.checked=value;
+    }else if(el.tagName==='SELECT'){
+      if(typeof value==='string'&&Array.from(el.options).some(opt=>opt.value===value))el.value=value;
+    }else if(el.type==='range'){
+      if(typeof value==='string'&&value.trim()!==''&&Number.isFinite(Number(value)))
+        el.value=String(Math.max(Number(el.min),Math.min(Number(el.max),Number(value))));
+    }
+  }
+  if(Object.prototype.hasOwnProperty.call(captionThemes,settings.captionStyle))captionStyle=settings.captionStyle;
+  currentGrade=Object.prototype.hasOwnProperty.call(professionalGrades,settings.currentGrade)?settings.currentGrade:'custom';
+  // Update all dependent labels and controls once, without firing unrelated
+  // handlers (some of them modify presets or start additional previews).
+  $('canvasRatio').disabled=$('blurStrength').disabled=$('letterboxTrim').disabled=!$('blurBackground').checked;
+  $('blurStrengthValue').textContent=$('blurStrength').value;
+  $('previewPositionLabel').textContent=$('previewPosition').value+'%';
+  const offset=Number($('captionOffset').value);
+  $('captionOffsetValue').textContent=(offset>0?'+':'')+offset.toFixed(2)+' с';
+  refreshImageLabels();displayGrade();refreshLutLabels();refreshFontList();
+  showProcessed=true;
+  $('beforeColorBtn').classList.add('secondary');
+  $('afterColorBtn').classList.remove('secondary');
+  showEditableFrame();updateSize();refreshCaptionDemo();
+  loadSelectedCaptionFont();
+  // showEditableFrame may restore the old still geometry; prefer the
+  // selected format until the refreshed frame arrives.
+  updateSize();
+  scheduleFilmPreview();
+  return true;
+}
+function selectedFullPreset(){
+  return fullPresets.items.find(item=>item.id===$('fullPresetSelect').value);
+}
+function refreshFullPresetSelection(id=$('fullPresetSelect').value){
+  const select=$('fullPresetSelect');
+  select.replaceChildren(new Option(fullPresets.items.length?'Выбери шаблон':'Нет шаблонов',''));
+  for(const item of fullPresets.items)select.add(new Option(item.name,item.id));
+  select.value=fullPresets.items.some(item=>item.id===id)?id:'';
+  const selected=selectedFullPreset();
+  for(const button of ['fullPresetApply','fullPresetUpdate','fullPresetDelete'])$(button).disabled=!selected;
+  $('fullPresetAuto').disabled=!selected;
+  $('fullPresetAuto').checked=!!selected&&fullPresets.auto===selected.id;
+}
+$('fullPresetSelect').onchange=()=>{
+  refreshFullPresetSelection();
+  const item=selectedFullPreset();
+  if(item)status('fullPresetStatus','Выбран: '+item.name+'. Нажми «Применить».');
+};
+$('fullPresetSave').onclick=()=>{
+  const name=$('fullPresetName').value.trim().slice(0,60);
+  if(!name)return status('fullPresetStatus','Введи название шаблона.');
+  if(fullPresets.items.some(item=>item.name.toLocaleLowerCase()===name.toLocaleLowerCase()))
+    return status('fullPresetStatus','Такое название уже есть. Выбери шаблон и нажми «Обновить».');
+  if(fullPresets.items.length>=100)return status('fullPresetStatus','Лимит 100 шаблонов. Удали ненужный.');
+  const id=typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+  const item={id,name,settings:captureFullPreset()};
+  if(!persistFullPresets({...fullPresets,items:[...fullPresets.items,item]}))return;
+  $('fullPresetName').value='';
+  refreshFullPresetSelection(id);
+  status('fullPresetStatus','Сохранён шаблон «'+name+'».');
+};
+$('fullPresetApply').onclick=()=>{
+  const item=selectedFullPreset();
+  if(!item)return;
+  if(restoreFullPreset(item.settings))status('fullPresetStatus','Применён «'+item.name+'». Исходник и таймкоды сохранены.');
+  else status('fullPresetStatus','Неизвестный формат шаблона.');
+};
+$('fullPresetUpdate').onclick=()=>{
+  const item=selectedFullPreset();
+  if(!item||!confirm('Перезаписать шаблон «'+item.name+'» текущими настройками?'))return;
+  const items=fullPresets.items.map(old=>old.id===item.id?{...old,settings:captureFullPreset()}:old);
+  if(persistFullPresets({...fullPresets,items}))status('fullPresetStatus','Шаблон обновлён.');
+};
+$('fullPresetDelete').onclick=()=>{
+  const item=selectedFullPreset();
+  if(!item||!confirm('Удалить шаблон «'+item.name+'»?'))return;
+  if(!persistFullPresets({items:fullPresets.items.filter(old=>old.id!==item.id),auto:fullPresets.auto===item.id?'':fullPresets.auto}))return;
+  refreshFullPresetSelection('');
+  status('fullPresetStatus','Шаблон удалён. Текущие настройки не изменены.');
+};
+$('fullPresetAuto').onchange=()=>{
+  const item=selectedFullPreset();
+  if(!item)return;
+  const enabled=$('fullPresetAuto').checked;
+  const next={...fullPresets,auto:enabled?item.id:(fullPresets.auto===item.id?'':fullPresets.auto)};
+  if(!persistFullPresets(next)){refreshFullPresetSelection();return;}
+  status('fullPresetStatus',enabled?'При запуске будет применяться «'+item.name+'».':'Автозагрузка отключена.');
+};
+refreshFullPresetSelection(fullPresets.auto);
+if(fullPresets.auto){
+  const item=selectedFullPreset();
+  if(item&&restoreFullPreset(item.settings))status('fullPresetStatus','Автоматически загружен «'+item.name+'».');
+}
+
 for(const id of ['sourceUrl','season','episode','voice','filmFile','downloadsSelect'])$(id).addEventListener('change',updateBatchButtons);
 document.addEventListener('click',()=>{if(!queueRunning)updateBatchButtons()});
 updateBatchButtons();
