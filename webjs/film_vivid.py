@@ -119,73 +119,34 @@ def adaptive_gamma(middle,bright,strength):
     return 1+ .80*clip(strength/100)*dark*(.25+.75*headroom)
 
 
-# The lighting samples are sparse, so a detected cut is only a hint.
-# Never step the exposure at an estimated timestamp. Keep the curve continuous
-# even across cuts, and reject isolated measurement spikes.
-EXPOSURE_DEADBAND = .025
-EXPOSURE_RISE_PER_SECOND = .16
-EXPOSURE_FALL_PER_SECOND = .22
+def stable_exposure(samples,strength):
+    """Choose one robust exposure profile for the whole clip.
+
+    A time-varying global gamma can visibly pump even with smooth transitions.
+    Adapt to pixel luminance instead: one LUT for every frame.
+    """
+    targets=sorted(adaptive_gamma(mid,high,strength)
+                   for _,mid,high,_ in samples if high>=24)
+    if not targets:
+        return 1.
+    # Upper quartile: retain useful lift for dark scenes without letting
+    # a single dark transition dominate a mostly bright clip.
+    at=.75*(len(targets)-1)
+    lo=int(at)
+    hi=min(len(targets)-1,lo+1)
+    return round(targets[lo]+(targets[hi]-targets[lo])*(at-lo),4)
 
 
-def exposure_curve(samples,strength):
-    """Suppress isolated spikes and limit exposure changes over time."""
-    raw=[(float(at),adaptive_gamma(mid,high,strength),bool(cut))
-         for at,mid,high,cut in samples]
-    if not raw:
-        raise ValueError("Нет замеров освещения.")
-    result=[]
-    previous=None
-    for i,(at,target,cut) in enumerate(raw):
-        if 0<i<len(raw)-1:
-            left,right=raw[i-1],raw[i+1]
-            # Neighbours agreeing on exposure are stronger evidence than
-            # one isolated sample (flash, bright object or moving camera).
-            if right[0]-left[0]<=6 and abs(left[1]-right[1])<=.075:
-                neighbour=(left[1]+right[1])*.5
-                if abs(target-neighbour)>.08:
-                    target=neighbour
-        if previous is not None:
-            dt=max(.001,at-result[-1][0])
-            delta=target-previous
-            if abs(delta)<EXPOSURE_DEADBAND:
-                target=previous
-            else:
-                # Smoothstep peaks at 1.5 times the average slope. Divide
-                # by that factor to bound the actual per-frame change.
-                limit=(EXPOSURE_RISE_PER_SECOND if delta>0 else EXPOSURE_FALL_PER_SECOND)*dt/1.5
-                target=previous+max(-limit,min(limit,delta))
-        value=round(max(1.,target),4)
-        result.append((at,value,cut))
-        previous=value
-    return result
-
-
-def exposure_at(curve,t):
-    if t<=curve[0][0]:
-        return curve[0][1]
-    for (a,v,_),(b,w,_) in zip(curve,curve[1:]):
-        if t<b:
-            return v+(w-v)*smooth((t-a)/max(.001,b-a))
-    return curve[-1][1]
-
-
-def exposure_expression(curve):
-    """Same continuous smoothstep curve as preview, evaluated by FFmpeg."""
-    segments=[]
-    for (a,v,_),(b,w,_) in zip(curve,curve[1:]):
-        u=f"clip((t-{a:.4f})/{max(.001,b-a):.4f},0,1)"
-        # FFmpeg's expression evaluator supports st/ld; keep each segment
-        # short enough for the Windows command line.
-        expr=f"st(0,{u});{v:.4f}+({w-v:.4f})*ld(0)*ld(0)*(3-2*ld(0))"
-        # Parentheses keep the sequence expression within the if branch.
-        segments.append((b,"("+expr+")"))
-    segments.append((None,f"{curve[-1][1]:.4f}"))
-    def tree(rows):
-        if len(rows)==1:
-            return rows[0][1]
-        m=len(rows)//2
-        return f"if(lt(t,{rows[m-1][0]:.4f}),{tree(rows[:m])},{tree(rows[m:])})"
-    return tree(segments)
+def stable_tone_rgb(rgb,gamma):
+    if gamma<=1.:
+        return rgb
+    l=clip(sum(v*w for v,w in zip(rgb,(.2126,.7152,.0722))))
+    # Preserve black, white and highlight headroom. The shoulder gently
+    # reduces the effect on brighter pixels, without any temporal state.
+    weight=1-smooth((l-.30)/.60)
+    lifted=l+(l**(1/gamma)-l)*weight
+    a=clip((lifted-l)/max(1e-8,1-l))
+    return tuple(v+(1-v)*a for v in rgb)
 
 
 def adaptive_job(job,source,start,end,top=0,bottom=0,frame_time=None,samples=None):
@@ -196,11 +157,8 @@ def adaptive_job(job,source,start,end,top=0,bottom=0,frame_time=None,samples=Non
         raise ValueError("Неверная сила Adaptive Ultra HDR.")
     try:
         samples=samples or exposure_samples(source,start,end,top,bottom)
-        curve=exposure_curve(samples,strength)
-        gamma=exposure_expression(curve) if frame_time is None else f"{exposure_at(curve,frame_time-start):.4f}"
-        summary=f"Adaptive Ultra HDR · Anti-Flicker: гамма {min(x[1] for x in curve):.2f}–{max(x[1] for x in curve):.2f}"
-        if frame_time is not None:
-            summary+=f"; кадр {float(gamma):.2f}"
+        gamma=stable_exposure(samples,strength)
+        summary=f"Adaptive Ultra HDR · Stable: постоянная тональная кривая {gamma:.2f}"
         return {**job,"_adaptive_gamma":gamma,"grade_adaptation":summary}
     except Exception as exc:
         print("[adaptive] Scene analysis unavailable: "+str(exc)[:180],flush=True)
@@ -260,6 +218,7 @@ def cinematic_job(job,source,start,end,top=0,bottom=0):
 
 
 def grade_rgb(rgb,g):
+    rgb=stable_tone_rgb(rgb,g.get('adaptive_gamma',1.))
     # Luma-based tone curve with fixed endpoints, rather than a hard
     # brightness offset; this keeps highlight and black headroom.
     l=sum(x*w for x,w in zip(rgb,(.2126,.7152,.0722)))
@@ -342,6 +301,8 @@ def vivid_filters(job):
     if job.get("cinematic_enabled") is True:
         c=cinematic_values(job)
         g.update(cinema_warmth=c["warmth"],cinema_cool=c["cool"],cinema_hdr=c["hdr"])
+    if adaptive_enabled(job) and job.get("_adaptive_gamma",1.)>1.:
+        g["adaptive_gamma"]=job["_adaptive_gamma"]
     # Cleanup and sharpness do not affect LUT generation or cache identity.
     color_values={k:value for k,value in g.items()
                   if k not in ("clarity","sharpness","denoise","chroma_noise","deblock","detail_protect")}
@@ -350,8 +311,6 @@ def vivid_filters(job):
     if not target.is_file():
         atomic_write(target,cube(g))
     result=["lut3d=file="+filter_path(target)+":interp=tetrahedral","format=yuv420p"]
-    if adaptive_enabled(job) and job.get("_adaptive_gamma"):
-        result.insert(0,"eq=gamma=\'"+job["_adaptive_gamma"]+"\':gamma_weight=0.85:eval=frame")
     cinema=job.get("cinematic_enabled") is True
     if g["clarity"]:
         result.append(f"unsharp=7:7:{g['clarity']*(.007 if cinema else .003):.3f}:7:7:0")
