@@ -1,0 +1,73 @@
+name: Build Auto-Clipper Windows desktop
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/electron/**'
+      - '.github/workflows/desktop-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop/electron
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate launcher and generate icon
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errorsFound = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path bootstrap.ps1).Path,[ref]$tokens,[ref]$errorsFound) | Out-Null
+          if ($errorsFound.Count) { $errorsFound | Out-Host; throw 'PowerShell syntax error' }
+          node --check main.js
+          if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax error' }
+          python make_icon.py
+          if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
+      - name: Install build dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build unsigned Windows installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist
+      - name: Verify installer and checksum
+        shell: powershell
+        run: |
+          $file = Get-Item dist/Auto-Clipper-Studio-Setup.exe
+          if ($file.Length -lt 10000000) { throw 'Installer is unexpectedly small' }
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path dist/Auto-Clipper-Studio-Setup.sha256 -Value "$hash  Auto-Clipper-Studio-Setup.exe" -Encoding ASCII
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Auto-Clipper-Studio-Windows-x64
+          path: |
+            desktop/electron/dist/Auto-Clipper-Studio-Setup.exe
+            desktop/electron/dist/Auto-Clipper-Studio-Setup.sha256
+          if-no-files-found: error
+      - name: Publish versioned installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "desktop-v$version"
+          gh release view $tag --repo "${{ github.repository }}" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release already exists; use a new version for a new release. Build is available as artifact."
+            exit 0
+          }
+          gh release create $tag dist/Auto-Clipper-Studio-Setup.exe dist/Auto-Clipper-Studio-Setup.sha256 --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Auto-Clipper Studio $version (Windows x64)" --notes "Unsigned Electron desktop installer. Uses the existing local Auto-Clipper repository and downloads updates from main. Does not include API keys, Python models or cloud GPU hosting."
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed; download the workflow artifact instead.' }
