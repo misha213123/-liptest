@@ -683,9 +683,19 @@
         <div id="previewFontState" role="status">Шрифт: по шаблону · пример оформления</div>
         <div id="previewFrameMeta" class="hint">Кадр ещё не загружен</div>
         <div class="full-preset-box" style="margin-top:10px">
-          <h3>Cinematic Look · тест стиля</h3>
-          <label class="toggle"><input id="cinematicPreview" type="checkbox"> Примерить киношный HDR Look</label>
-          <p class="hint">Тёплые полутона, холодные тени, глубокий контраст, чёткие детали и ретушь. Только текущая миниатюра SDR — настройки видео и готовый MP4 не меняются.</p>
+          <h3>Cinematic HDR Look 2.0</h3>
+          <label class="toggle"><input id="cinematicPreview" type="checkbox"> Примерить стиль на миниатюре</label>
+          <label class="toggle"><input id="cinematicExport" type="checkbox"> Применить стиль к готовому MP4</label>
+          <div class="grid2" style="margin-top:10px">
+            <div><label for="cinemaHdr">HDR-эффект <strong id="cinemaHdrVal">80%</strong></label><input id="cinemaHdr" type="range" min="0" max="100" step="1" value="80"></div>
+            <div><label for="cinemaExposure">Осветление сцен <strong id="cinemaExposureVal">75%</strong></label><input id="cinemaExposure" type="range" min="0" max="100" step="1" value="75"></div>
+            <div><label for="cinemaClarity">Микроконтраст <strong id="cinemaClarityVal">80%</strong></label><input id="cinemaClarity" type="range" min="0" max="100" step="1" value="80"></div>
+            <div><label for="cinemaSharpness">Резкость <strong id="cinemaSharpnessVal">85%</strong></label><input id="cinemaSharpness" type="range" min="0" max="100" step="1" value="85"></div>
+            <div><label for="cinemaSkin">Гладкость кожи <strong id="cinemaSkinVal">100%</strong></label><input id="cinemaSkin" type="range" min="0" max="100" step="1" value="100"></div>
+            <div><label for="cinemaWarmth">Теплота кожи <strong id="cinemaWarmthVal">65%</strong></label><input id="cinemaWarmth" type="range" min="0" max="100" step="1" value="65"></div>
+            <div><label for="cinemaCool">Холодные тени <strong id="cinemaCoolVal">70%</strong></label><input id="cinemaCool" type="range" min="0" max="100" step="1" value="70"></div>
+          </div>
+          <p class="hint">Адаптивное осветление, раздельный тон кожи и теней, резкость и ретушь. Это SDR-стиль, не настоящий HDR и не нейросетевой апскейл. Video2X выбирается отдельно. Исходник и старые шаблоны не меняются.</p>
         </div>
         <div class="full-preset-box">
           <h3>Мои шаблоны оформления</h3>
@@ -1019,7 +1029,7 @@ for(const id of ['faceSmooth','faceTone']){
 }
 refreshFaceBeauty();
 
-function imageSettings(){
+function baseImageSettings(){
   return {
     video2x_only:true,video2x_upscale:$('video2xEnabled').checked?$('video2xModel').value:'off',video2x_rife:1,
     vivid_enabled:$('vividEnabled').checked,
@@ -1029,31 +1039,40 @@ function imageSettings(){
     smart_colors:false,ai_detail_restore:false,ai_detail_preview:false
   };
 }
-// Only used by loadFilmPreview; never saved or included in render payloads.
-function previewImageSettings(){
-  const current=imageSettings();
-  if(!$('cinematicPreview').checked)return current;
-  return {...current,
-    video2x_only:false,video2x_upscale:'off',
-    pro_color:true,pro_values:{
-      lift_r:-16,lift_g:9,lift_b:20,mid_r:16,mid_g:3,mid_b:-9,
-      gain_r:7,gain_g:2,gain_b:-3,temperature:0,tint:0,
-      curve_low:-5,curve_mid:1,curve_high:4,
-      hue_red:0,hue_green:0,hue_blue:-12,sat:0,sharp:28
-    },
-    vivid_enabled:true,vivid_values:{
-      brightness:2,contrast:128,saturation:118,gamma:104,skin:9,
-      shadows:3,highlights:12,temperature:0,tint:0,
-      clarity:55,sharpness:62,denoise:18,chroma_noise:25,deblock:35,detail_protect:75
-    },
-    face_beauty:true,beauty_skin:45,beauty_tone:30
+const cinemaControls={hdr:'Hdr',exposure:'Exposure',clarity:'Clarity',sharpness:'Sharpness',warmth:'Warmth',cool:'Cool'};
+function cinematicSettings(current){
+  return {...current,cinematic_enabled:true,
+    cinematic_values:Object.fromEntries(Object.entries(cinemaControls).map(([key,id])=>[key,Number($('cinema'+id).value)])),
+    face_beauty:Number($('cinemaSkin').value)>0,beauty_skin:Number($('cinemaSkin').value),
+    beauty_tone:Number($('faceTone').value)
   };
 }
-$('cinematicPreview').onchange=()=>{
+function imageSettings(){
+  const current=baseImageSettings();
+  return $('cinematicExport').checked?cinematicSettings(current):current;
+}
+function previewImageSettings(){
+  const current=baseImageSettings();
+  return ($('cinematicPreview').checked||$('cinematicExport').checked)?cinematicSettings(current):current;
+}
+function refreshCinematic(){
+  for(const id of [...Object.values(cinemaControls),'Skin']){
+    $('cinema'+id+'Val').textContent=$('cinema'+id).value+'%';
+  }
+}
+function refreshCinematicPreview(){
+  refreshCinematic();
   showColorVersion(true);
-  if(uploadedId)loadFilmPreview();
+  if(uploadedId)scheduleFilmPreview();
   else status('previewStatus','Импортируй видео, чтобы примерить стиль Cinematic Look.');
-};
+}
+$('cinematicPreview').onchange=refreshCinematicPreview;
+$('cinematicExport').onchange=refreshCinematicPreview;
+for(const id of [...Object.values(cinemaControls),'Skin']){
+  $('cinema'+id).oninput=()=>{refreshCinematic();if($('cinematicPreview').checked||$('cinematicExport').checked)scheduleFilmPreview();};
+  $('cinema'+id).onchange=()=>{if($('cinematicPreview').checked||$('cinematicExport').checked)refreshCinematicPreview();};
+}
+refreshCinematic();
 function refreshVideo2x(){
   const enabled=$('video2xEnabled').checked;
   $('video2xModel').disabled=!enabled;
@@ -1336,7 +1355,7 @@ async function loadFilmPreview(){
     face_tracking:$('face').checked,face_focus:$('faceFocus').value,
     ...previewImageSettings()
   };
-  const cinematicRequested=$('cinematicPreview').checked;
+  const cinematicRequested=payload.cinematic_enabled===true;
   previewWorking=true;
   $('previewBtn').disabled=true;
   status('previewStatus','Подготавливаю кадрирование и оформление...');
@@ -1382,7 +1401,7 @@ async function loadFilmPreview(){
         : 'Обрезка по центру. ')+
       (payload.blur_background?'Полосы: '+(result.letterbox_top||0)+' / '+(result.letterbox_bottom||0)+' px. ':'')+
       (result.grade_adaptation?result.grade_adaptation+'. ':'')+
-      (cinematicRequested?'Cinematic Look: только миниатюра, экспорт не изменён. ':(payload.vivid_enabled?'Vivid: цветокоррекция применена. ':'Цветокоррекция выключена. '))+
+      (cinematicRequested?'Cinematic HDR Look 2.0: стиль применён к кадру. ':(payload.vivid_enabled?'Vivid: цветокоррекция применена. ':'Цветокоррекция выключена. '))+
       'Миниатюра без AI-улучшения Video2X. '+
       'Субтитры на JPG — пример оформления.');
   }catch(err){
