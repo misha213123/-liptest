@@ -45,7 +45,7 @@ from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
 from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_pro_color import pro_filters
-from film_vivid import vivid_filters, vivid_cleanup_filters
+from film_vivid import vivid_filters, vivid_cleanup_filters, cinematic_job
 from film_aniflow import scaling_filter, preflight as aniflow_preflight, gpu_command, uses_aniflow
 from film_beauty import (
     settings as beauty_settings, active as beauty_active,
@@ -776,13 +776,13 @@ def optical_motion_filter(source_fps: float, requested_fps: float, enabled: bool
 
 
 def turbo_rife_multiplier(source_fps: float, requested_fps: float) -> int:
-    """Choose a supported RIFE rate high enough for delivery."""
+    """Only use RIFE when its native output rate matches delivery."""
     if not math.isfinite(source_fps) or not math.isfinite(requested_fps):
         return 1
     if source_fps <= 0 or requested_fps <= source_fps + 0.5:
         return 1
     for multiplier in (2, 4):
-        if source_fps * multiplier >= requested_fps - 0.5:
+        if abs(source_fps * multiplier - requested_fps) <= 0.5:
             return multiplier
     return 1
 
@@ -876,7 +876,7 @@ def render(job: dict) -> dict:
     canvas_ratio = str(job.get("canvas_ratio") or ratio)
     canvas_w, canvas_h = blur_canvas_dimensions(canvas_ratio, size) if blur_enabled else (target_w, target_h)
     top, bottom = source_borders(job, source, start, end, iw, ih)
-    job = adapt_grade(job, source, start, end, top, bottom)
+    job = cinematic_job(adapt_grade(job, source, start, end, top, bottom), source, start, end, top, bottom)
     if job.get("grade_adaptation"):
         print("[color] " + job["grade_adaptation"], flush=True)
     active_h = ih - top - bottom
@@ -1072,6 +1072,8 @@ def render(job: dict) -> dict:
             motion_result = motion_temp
             gpu_success = False
             multiplier = turbo_rife_multiplier(metadata["fps"], fps) if turbo else 1
+            if turbo and multiplier == 1:
+                print("[motion] Direct CPU interpolation to exact delivery FPS; skipping nonmatching RIFE rate.",flush=True)
             if multiplier > 1:
                 try:
                     exe = require_video2x("off", multiplier)
@@ -1095,11 +1097,12 @@ def render(job: dict) -> dict:
                     if ((info["width"], info["height"]) != (cw, ch)
                             or info["fps"] < fps - 0.5
                             or abs(info["duration"] - duration) > max(0.5, 4 / metadata["fps"])):
-                        raise RuntimeError("RIFE вернул неверное разрешение, FPS или длительность.")
+                        raise RuntimeError(f"RIFE: {info['width']}x{info['height']}, {info['fps']:.3f} FPS, {info['duration']:.3f}s; expected {cw}x{ch}, {fps} FPS, {duration:.3f}s.")
                     motion_result = candidate
                     gpu_success = True
                     print("[motion] GPU RIFE completed; normalize to requested FPS before captions.", flush=True)
                 except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                    ui_event("phase_error", message=str(exc)[-500:])
                     print("[motion] GPU RIFE unavailable; retry real CPU interpolation: " + str(exc)[-500:], flush=True)
             if not gpu_success:
                 ui_phase("motion", "Интерполяция движения", "CPU")
