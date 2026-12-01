@@ -99,15 +99,18 @@ def _safe_ai_error(exc: Exception, step: str) -> RuntimeError:
 
 
 def _request_with_rate_retry(request, step: str):
-    """Retry only explicit transient rate limits; do not retry billing failures."""
+    """Retry temporary server/network errors and explicit rate limits only."""
+    from openai import APIConnectionError, APITimeoutError
     for attempt in range(3):
         try:
             return request()
         except Exception as exc:
             kind = api_error_kind(exc)
-            if getattr(exc, "status_code", None) != 429 or kind not in (
-                "rate_limit_exceeded", "requests", "tokens"
-            ) or attempt == 2:
+            code = getattr(exc, "status_code", None)
+            rate = code == 429 and kind in ("rate_limit_exceeded", "requests", "tokens")
+            server = isinstance(code, int) and 500 <= code <= 599
+            network = isinstance(exc, (APIConnectionError, APITimeoutError))
+            if not (rate or server or network) or attempt == 2:
                 raise _safe_ai_error(exc, step) from None
             delay = 5 * (2 ** attempt)
             headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
@@ -119,7 +122,8 @@ def _request_with_rate_retry(request, step: str):
                 pass
             if delay > 60:
                 raise _safe_ai_error(exc, step) from None
-            print(f"[api] {step}: временный лимит {kind}; повтор через {delay:.0f} с.", flush=True)
+            reason = f"HTTP {code}" if server else (f"временный лимит {kind}" if rate else "сбой соединения")
+            print(f"[api] {step}: {reason}; попытка {attempt+2}/3 через {delay:.0f} с. Готовые части сохранены.", flush=True)
             time.sleep(delay)
 
 
@@ -174,7 +178,13 @@ def transcribe_episode(
                 # A retry must reopen the stream, not resend an exhausted file.
                 with wav.open("rb") as voice:
                     return current.audio.transcriptions.create(file=voice, **params)
-            response = _request_with_rate_retry(request_audio, "Распознавание речи")
+            try:
+                response = _request_with_rate_retry(request_audio, f"Распознавание речи: часть {i+1}/{chunks}")
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"{exc} Завершённые части ({i}/{chunks}) сохранены. "
+                    "Повтори анализ той же серии с тем же языком для продолжения."
+                ) from None
             words = [
                 {
                     "start": round(float(w.start) + offset, 3),
