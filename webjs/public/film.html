@@ -659,11 +659,11 @@
           <h3>Размер и качество MP4</h3>
           <label for="exportBitrate">Битрейт видео</label>
           <select id="exportBitrate">
-            <option value="compact">Компактный · 8 Мбит/с (1080)</option>
-            <option value="high" selected>Высокое качество · 12 Мбит/с (1080)</option>
+            <option value="compact" selected>Компактный · 8 Мбит/с (1080)</option>
+            <option value="high">Высокое качество · 12 Мбит/с (1080)</option>
             <option value="ultra">Ультра · 20 Мбит/с (1080)</option>
           </select>
-          <p id="exportBitrateHint" class="hint" role="status">Около 92 МБ за минуту при 1080p. Размер зависит от содержимого; FPS и разрешение не меняются.</p>
+          <p id="exportBitrateHint" class="hint" role="status">Около 62 МБ за минуту при 1080p. Итоговый размер проверяется перед сохранением.</p>
         </div>
         <div class="fieldset" style="margin-top:16px">
           <label class="toggle"><input id="blurBackground" type="checkbox"> Размытый фон · удалять чёрные полосы исходника</label>
@@ -1066,7 +1066,7 @@ function setPreviewGeometry(w,h){
   frame.style.setProperty('--preview-ratio',String(w/h));
 }
 function refreshExportBitrate(){
-  const target=({compact:8,high:12,ultra:20}[$('exportBitrate').value]||12)*(Number($('size').value)/1080)**2;
+  const target=({compact:8,high:12,ultra:20}[$('exportBitrate').value]||8)*(Number($('size').value)/1080)**2;
   const perMinute=Math.round((target+.256)*60/8);
   $('exportBitrateHint').textContent='Целевой битрейт '+target.toFixed(1)+' Мбит/с · около '+perMinute+' МБ за минуту (со звуком). Реальный размер зависит от сцены. FPS и разрешение не меняются.';
 }
@@ -2279,7 +2279,7 @@ function restoreFullPreset(settings){
   for(const [id,value] of Object.entries(cinemaDefaults))$('cinema'+id).value=String(value);
   $('faceBeautyEnabled').checked=false;$('faceSmooth').value='100';$('faceTone').value='60';
   $('captionCensor').checked=true;
-  $('exportBitrate').value='high';
+  $('exportBitrate').value='compact';
   $('adaptiveHdr').checked=false;$('adaptiveHdrStrength').value='75';
   for(const id of titleFields){const el=$(id);if(el.type==='checkbox')el.checked=el.defaultChecked;else if(el.tagName==='SELECT')el.selectedIndex=0;else el.value=el.defaultValue;}
   for(const id of fullPresetFields){
