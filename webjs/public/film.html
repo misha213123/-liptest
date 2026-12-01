@@ -191,6 +191,11 @@
     .preview-titlebar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
     .preview-titlebar h2{margin:0}
     .preview-titlebar button{font-size:12px;padding:8px 10px}
+    .preview-compare-controls{margin-bottom:10px;padding:8px;border:1px solid #6d4730;border-radius:10px;background:#28201e}
+    .preview-compare-controls button{font-size:12px;padding:8px}
+    .preview-compare-controls .hint{font-size:11px;margin:6px 0 0}
+    #previewStage:fullscreen .preview-compare-controls{position:absolute;z-index:5;top:8px;left:8px;width:min(330px,90vw);background:#28201ef2}
+    #previewStage:fullscreen .preview-compare-controls>div:first-child,#previewStage:fullscreen #adaptivePreviewInfo{display:none}
     .preview-tools{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}
     .preview-tools button{flex:1;font-size:12px;padding:8px}
     #previewFontState{font-size:12px;line-height:1.45;color:#e8c2a1;margin:7px 0}
@@ -692,6 +697,26 @@
       <section class="card">
         <div class="preview-titlebar"><h2>Предпросмотр HD</h2><button id="expandPreview" type="button" class="secondary">⛶ На весь экран</button></div>
         <div class="preview-stage" id="previewStage">
+        <div class="preview-compare-controls">
+        <div style="margin-top:14px">
+          <label for="previewPosition">Какой кадр из выбранного отрезка: <strong id="previewPositionLabel">50%</strong></label>
+          <div class="row" style="align-items:center">
+            <button type="button" id="prevFrameBtn" class="secondary" aria-label="Более ранний кадр" style="flex:0">−</button>
+            <input id="previewPosition" type="range" min="0" max="100" value="50" step="0.1" aria-label="Момент миниатюры" style="flex:1">
+            <button type="button" id="nextFrameBtn" class="secondary" aria-label="Более поздний кадр" style="flex:0">+</button>
+          </div>
+        </div>
+        <div class="grid2" style="margin-top:10px">
+          <button id="beforeColorBtn" type="button" class="secondary">До обработки</button>
+          <button id="afterColorBtn" type="button">После обработки</button>
+        </div>
+
+          <div class="grid2" style="margin-top:8px"><button id="darkSceneBtn" class="secondary" type="button">Тёмная сцена</button><button id="lightSceneBtn" class="secondary" type="button">Светлая сцена</button></div>
+          <label class="toggle" style="margin-top:8px"><input id="adaptiveHdr" type="checkbox"> Adaptive Ultra HDR · автоосветление</label>
+          <label for="adaptiveHdrStrength">Сила адаптации <strong id="adaptiveHdrStrengthVal">75%</strong></label>
+          <input id="adaptiveHdrStrength" type="range" min="0" max="100" value="75" step="1">
+          <p id="adaptivePreviewInfo" class="hint" role="status">При выключении сохраняется прежняя обработка. Тёмный и светлый кадры выбираются из текущего отрезка.</p>
+        </div>
         <div id="preview" class="preview">
           <span id="emptyPreview" class="muted" style="text-align:center;padding:20px">Импортируй серию и нажми «Показать миниатюру»</span>
           <img id="previewImage" alt="Кадр с выбранным кадрированием и цветокоррекцией" hidden>
@@ -714,18 +739,6 @@
           <div class="full-preset-actions"><button id="fullPresetApply" type="button" disabled>Применить</button><button id="fullPresetUpdate" class="secondary" type="button" disabled>Обновить</button><button id="fullPresetDelete" class="secondary" type="button" disabled>Удалить</button></div>
           <label class="toggle" style="margin-top:8px"><input id="fullPresetAuto" type="checkbox" disabled> Загружать выбранный шаблон при запуске</label>
           <p id="fullPresetStatus" class="hint" role="status">Шаблоны сохраняются в этом браузере.</p>
-        </div>
-        <div style="margin-top:14px">
-          <label for="previewPosition">Какой кадр из выбранного отрезка: <strong id="previewPositionLabel">50%</strong></label>
-          <div class="row" style="align-items:center">
-            <button type="button" id="prevFrameBtn" class="secondary" aria-label="Более ранний кадр" style="flex:0">−</button>
-            <input id="previewPosition" type="range" min="5" max="95" value="50" step="5" aria-label="Момент миниатюры" style="flex:1">
-            <button type="button" id="nextFrameBtn" class="secondary" aria-label="Более поздний кадр" style="flex:0">+</button>
-          </div>
-        </div>
-        <div class="grid2" style="margin-top:10px">
-          <button id="beforeColorBtn" type="button" class="secondary">До цвета</button>
-          <button id="afterColorBtn" type="button">После цвета</button>
         </div>
         <button id="previewBtn" type="button" class="secondary" style="width:100%;margin-top:10px">Обновить кадр с фильтрами</button>
         <div id="previewStatus" class="status muted" role="status">Выбери кадр и перетащи субтитры мышкой прямо по миниатюре. Размер и регистр настраиваются слева. Текст до распознавания речи — пример.</div>
@@ -1059,19 +1072,27 @@ const cinemaDefaults={Hdr:70,Exposure:35,Warmth:65,Cool:30};
 function imageSettings(){
   const current=baseImageSettings();
   return {...current,cinematic_enabled:current.vivid_enabled&&$('cinematicEnabled').checked,
-    cinematic_values:Object.fromEntries(Object.entries(cinemaControls).map(([key,id])=>[key,Number($('cinema'+id).value)]))
+    cinematic_values:Object.fromEntries(Object.entries(cinemaControls).map(([key,id])=>[key,Number($('cinema'+id).value)])),
+    adaptive_ultra_hdr:current.vivid_enabled&&$('adaptiveHdr').checked,
+    adaptive_hdr_strength:Number($('adaptiveHdrStrength').value)
   };
 }
 function previewImageSettings(){return imageSettings();}
 function refreshCinematic(){
   const enabled=$('vividEnabled').checked;
   $('cinematicEnabled').disabled=!enabled;
+  $('adaptiveHdr').disabled=!enabled;
+  $('adaptiveHdrStrength').disabled=!enabled||!$('adaptiveHdr').checked;
+  $('adaptiveHdrStrengthVal').textContent=$('adaptiveHdrStrength').value+'%';
   for(const id of Object.values(cinemaControls)){
     $('cinema'+id).disabled=!enabled||!$('cinematicEnabled').checked;
     $('cinema'+id+'Val').textContent=$('cinema'+id).value+'%';
   }
 }
 $('cinematicEnabled').onchange=updateVividPreview;
+$('adaptiveHdr').onchange=updateVividPreview;
+$('adaptiveHdrStrength').oninput=()=>{refreshCinematic();scheduleFilmPreview();};
+$('adaptiveHdrStrength').onchange=updateVividPreview;
 for(const id of Object.values(cinemaControls)){
   $('cinema'+id).oninput=()=>{refreshCinematic();scheduleFilmPreview();};
   $('cinema'+id).onchange=updateVividPreview;
@@ -1341,7 +1362,7 @@ function scheduleFilmPreview(){
   if(previewTimer)clearTimeout(previewTimer);
   previewTimer=setTimeout(loadFilmPreview,750);
 }
-async function loadFilmPreview(neural=false){
+async function loadFilmPreview(neural=false,scene=null){
   neural=neural===true;
   if(!uploadedId){
     status('previewStatus','Сначала импортируй MP4/MKV через папку загрузок или загрузку файла. Для прямой ссылки на сайт миниатюра появится после получения исходника.');
@@ -1370,10 +1391,13 @@ async function loadFilmPreview(neural=false){
     face_tracking:$('face').checked,face_focus:$('faceFocus').value,
     ...previewImageSettings()
   };
+  if(scene==='dark'||scene==='light')payload.preview_scene=scene;
   if(neural)Object.assign(payload,{video2x_only:false,video2x_upscale:"off",ai_detail_preview:true,ai_detail_strength:100,ai_detail_tile:64});
   const cinematicRequested=payload.cinematic_enabled===true;
   previewWorking=true;
   $('aiStillTest').disabled=true;
+  $('darkSceneBtn').disabled=$('lightSceneBtn').disabled=true;
+  $('adaptivePreviewInfo').textContent=scene?'Ищу '+(scene==='dark'?'тёмный':'светлый')+' кадр…':'Обновляю кадр…';
   $('previewBtn').disabled=true;
   status('previewStatus',neural?'Real-ESRGAN: тест детализации одного кадра…':'Подготавливаю кадрирование и оформление...');
   try{
@@ -1408,6 +1432,11 @@ async function loadFilmPreview(neural=false){
     $('emptyPreview').hidden=true;
     showEditableFrame();refreshCaptionDemo();
     const at=Number(result.at);
+    if(scene&&Number.isFinite(at)){
+      $('previewPosition').value=String(Math.max(0,Math.min(100,(at-start)/(end-start)*100)));
+      $('previewPositionLabel').textContent=Number($('previewPosition').value).toFixed(1)+'%';
+    }
+    $('adaptivePreviewInfo').textContent=(scene?(scene==='dark'?'Тёмный кадр · ':'Светлый кадр · '):'')+(payload.adaptive_ultra_hdr?(result.grade_adaptation||'Adaptive Ultra HDR'):'Автоосветление выключено · исходные настройки');
     const timeLabel=Number.isFinite(at)?'На отметке '+at.toFixed(1)+' с. ':'';
     status('previewStatus',
       timeLabel+
@@ -1423,6 +1452,7 @@ async function loadFilmPreview(neural=false){
       'Субтитры на JPG — пример оформления.');
   }catch(err){
     status('previewStatus','Ошибка миниатюры: '+err.message);
+    $('adaptivePreviewInfo').textContent='Ошибка: '+err.message;
     if(!previewLoaded){
       $('emptyPreview').hidden=false;
       $('emptyPreview').textContent='Кадр не создан — смотри ошибку под миниатюрой';
@@ -1431,6 +1461,7 @@ async function loadFilmPreview(neural=false){
     previewWorking=false;
     $('previewBtn').disabled=false;
     $('aiStillTest').disabled=false;
+    $('darkSceneBtn').disabled=$('lightSceneBtn').disabled=false;
     if(previewQueued){previewQueued=false;scheduleFilmPreview()}
   }
 }
@@ -1447,6 +1478,7 @@ function showColorVersion(processed){
 }
 $('beforeColorBtn').onclick=()=>showColorVersion(false);
 $('afterColorBtn').onclick=()=>showColorVersion(true);
+for(const [id,scene] of [['darkSceneBtn','dark'],['lightSceneBtn','light']])$(id).onclick=()=>{if(previewTimer)clearTimeout(previewTimer);showColorVersion(true);loadFilmPreview(false,scene);};
 $('previewBtn').onclick=()=>loadFilmPreview();
 $('aiStillTest').onclick=()=>{if(previewTimer)clearTimeout(previewTimer);showColorVersion(true);loadFilmPreview(true);};
 const previewSlider=$('previewPosition');
@@ -1455,7 +1487,7 @@ previewSlider.oninput=()=>{
 };
 previewSlider.onchange=scheduleFilmPreview;
 function movePreview(delta){
-  previewSlider.value=Math.max(5,Math.min(95,Number(previewSlider.value)+delta));
+  previewSlider.value=Math.max(0,Math.min(100,Number(previewSlider.value)+delta));
   previewSlider.dispatchEvent(new Event('input'));
   scheduleFilmPreview();
 }
@@ -2027,7 +2059,7 @@ const fullPresetFields=[
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionCensor','captionSize',
   'captionCase','captionPosition','captionOffset',
-  'previewPosition','video2xEnabled','video2xModel','vividEnabled','cinematicEnabled',...Object.values(cinemaControls).map(id=>'cinema'+id),'faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
+  'previewPosition','video2xEnabled','video2xModel','vividEnabled','cinematicEnabled','adaptiveHdr','adaptiveHdrStrength',...Object.values(cinemaControls).map(id=>'cinema'+id),'faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
 ];
 function readFullPresets(){
   try{
@@ -2068,6 +2100,7 @@ function restoreFullPreset(settings){
   $('faceBeautyEnabled').checked=false;$('faceSmooth').value='100';$('faceTone').value='60';
   $('captionCensor').checked=true;
   $('exportBitrate').value='high';
+  $('adaptiveHdr').checked=false;$('adaptiveHdrStrength').value='75';
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
     if(el.type==='checkbox'){
