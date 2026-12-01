@@ -1000,7 +1000,7 @@ def render(job: dict) -> dict:
         try:
             enhanced = run_video2x(
                 prepared, out, ai_model, rife_multiplier,
-                target_w, target_h, report=progress,
+                target_w, target_h, report=progress, ffprobe=FFPROBE,
             )
             ai_succeeded = True
         except Exception as err:
@@ -1033,6 +1033,10 @@ def render(job: dict) -> dict:
             final_filters.append(interpolator or f"fps={target_fps}")
             if interpolator:
                 print(f"[motion] Post-Video2X FFmpeg motion interpolation {enhanced_info['fps']:.2f} → {target_fps} FPS.", flush=True)
+        if job.get("video2x_only") is True:
+            # Cover the decoder/interpolator's short end-of-stream delay,
+            # then constrain the output to the original clip duration.
+            final_filters.append("tpad=stop_mode=clone:stop_duration=0.25")
         final_filters.extend(vivid_filters(job))
         if job.get("vivid_enabled") is True:
             print("[vivid] Color and skin-tone lift applied after Video2X.",flush=True)

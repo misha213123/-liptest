@@ -6,6 +6,8 @@ No external source code or model assets are bundled into Auto Clipper.
 from __future__ import annotations
 
 import os
+import json
+from fractions import Fraction
 import re
 import shutil
 import subprocess
@@ -314,6 +316,51 @@ def terminate_tree(proc) -> None:
 
 
 
+def validate_completed_video(ffprobe: str, source: Path, target: Path,
+                             model: str, multiplier: int = 1,
+                             output_width: int = 0, output_height: int = 0) -> dict:
+    """Decode/count actual video frames, never trust a success line or file size."""
+    def inspect(path):
+        result = subprocess.run(
+            [str(ffprobe), "-v", "error", "-select_streams", "v:0", "-count_frames",
+             "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames",
+             "-of", "json", str(path)], capture_output=True, text=True,
+            errors="replace", timeout=600, creationflags=SUBPROCESS_FLAGS)
+        if result.returncode or (result.stderr or "").strip():
+            raise RuntimeError("Video2X: повреждённая или нечитаемая видеодорожка.")
+        stream = json.loads(result.stdout)["streams"][0]
+        frames = int(stream["nb_read_frames"])
+        fps = float(Fraction(stream["avg_frame_rate"]))
+        if frames <= 0 or fps <= 0:
+            raise RuntimeError("Video2X: нет декодированных кадров.")
+        return int(stream["width"]), int(stream["height"]), frames, fps
+
+    if not target.is_file() or target.stat().st_size < 1000:
+        raise RuntimeError("Video2X: выходной MP4 не найден или пуст.")
+    sw, sh, source_frames, source_fps = inspect(source)
+    tw, th, actual_frames, actual_fps = inspect(target)
+    scale = upscale_factor(model)
+    if model.startswith("anime4k-"):
+        expected = (output_width, output_height)
+    else:
+        expected = (sw * scale, sh * scale)
+    expected_frames = source_frames * multiplier
+    expected_fps = source_fps * multiplier
+    missing = expected_frames - actual_frames
+    # The CLI may omit the last two frames; do not accept truncated clips.
+    if (tw, th) != expected or abs(actual_fps - expected_fps) > .5 or not -1 <= missing <= 2:
+        raise RuntimeError(
+            f"Video2X: проверка не пройдена: {tw}x{th}, {actual_frames}/{expected_frames} кадров, "
+            f"{actual_fps:.3f}/{expected_fps:.3f} FPS. Ожидалось {expected}.")
+    return {"frames": actual_frames, "expected_frames": expected_frames,
+            "missing": max(0, missing), "fps": actual_fps}
+
+
+def is_shutdown_crash(returncode: int, tail: list[str]) -> bool:
+    return (returncode & 0xffffffff) == 0xc0000005 and any(
+        "Video processed successfully" in line for line in tail)
+
+
 def run_steps(
     source: Path,
     folder: Path,
@@ -323,6 +370,7 @@ def run_steps(
     output_height: int,
     report=None,
     timeout_seconds: int = 14400,
+    ffprobe: str | None = None,
 ) -> Path:
     """Return AI-processed file, leaving the original untouched on failures."""
     if model == "off" and multiplier == 1:
@@ -459,10 +507,20 @@ def run_steps(
             returncode = proc.wait(timeout=20)
             print(f"[video2x] {label}: exited with code {returncode}", flush=True)
             if returncode != 0:
-                raise RuntimeError(
-                    f"Video2X: {label} завершился с кодом {returncode}. "
-                    + " | ".join(tail[-7:])[-1000:]
-                )
+                if ffprobe and is_shutdown_crash(returncode, tail):
+                    stage_model = model if label == "AI upscale" else "off"
+                    stage_multiplier = 1 if label == "AI upscale" else multiplier
+                    verified = validate_completed_video(
+                        ffprobe, current, target, stage_model, stage_multiplier,
+                        output_width, output_height)
+                    print(f"[video2x] WARNING: 0xC0000005 after success; MP4 decoded: "
+                          f"{verified['frames']}/{verified['expected_frames']} frames. "
+                          "Continuing with verified AI output.", flush=True)
+                else:
+                    raise RuntimeError(
+                        f"Video2X: {label} завершился с кодом {returncode}. "
+                        + " | ".join(tail[-7:])[-1000:]
+                    )
         finally:
             if proc.poll() is None:
                 terminate_tree(proc)
