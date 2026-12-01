@@ -580,6 +580,16 @@
         </div>
         <div style="margin-top:14px"><label for="renderSpeed">Скорость рендера</label><select id="renderSpeed"><option value="fast">Максимальная скорость · NVENC, без синтеза кадров</option><option value="turbo" selected>Турбо · NVENC + ускоренная интерполяция</option><option value="quality">Максимальное качество · точная интерполяция</option></select><p class="hint">Максимальная скорость сохраняет цвет, шумоподавление, субтитры и размер, но 60 FPS формируются повторением исходных кадров (без новой плавности). Турбо — настоящая интерполяция, NVENC при наличии. Качество — точная, более медленная интерполяция.</p></div>
         <div class="fieldset" style="margin-top:16px">
+          <h3>Размер и качество MP4</h3>
+          <label for="exportBitrate">Битрейт видео</label>
+          <select id="exportBitrate">
+            <option value="compact">Компактный · 8 Мбит/с (1080)</option>
+            <option value="high" selected>Высокое качество · 12 Мбит/с (1080)</option>
+            <option value="ultra">Ультра · 20 Мбит/с (1080)</option>
+          </select>
+          <p id="exportBitrateHint" class="hint" role="status">Около 92 МБ за минуту при 1080p. Размер зависит от содержимого; FPS и разрешение не меняются.</p>
+        </div>
+        <div class="fieldset" style="margin-top:16px">
           <label class="toggle"><input id="blurBackground" type="checkbox"> Размытый фон · удалять чёрные полосы исходника</label>
           <div><label for="canvasRatio">Формат итогового холста</label><select id="canvasRatio" disabled><option value="same" selected>Как основной формат</option><option value="9:16">9:16 · Reels / Shorts</option><option value="5:4">5:4</option><option value="4:5">4:5</option><option value="1:1">1:1</option><option value="16:9">16:9</option></select></div>
           <div><label for="letterboxTrim">Убрать полосы исходника</label><select id="letterboxTrim" disabled><option value="auto" selected>Автоматически</option><option value="0">0% · не обрезать</option><option value="8">8% сверху и снизу</option><option value="10">10% сверху и снизу</option><option value="12">12% сверху и снизу</option><option value="13">13% сверху и снизу</option><option value="15">15% сверху и снизу</option><option value="18">18% сверху и снизу</option><option value="20">20% сверху и снизу</option><option value="24">24% сверху и снизу</option></select></div>
@@ -971,7 +981,14 @@ function setPreviewGeometry(w,h){
   frame.style.aspectRatio=w+' / '+h;
   frame.style.setProperty('--preview-ratio',String(w/h));
 }
+function refreshExportBitrate(){
+  const target=({compact:8,high:12,ultra:20}[$('exportBitrate').value]||12)*(Number($('size').value)/1080)**2;
+  const perMinute=Math.round((target+.256)*60/8);
+  $('exportBitrateHint').textContent='Целевой битрейт '+target.toFixed(1)+' Мбит/с · около '+perMinute+' МБ за минуту (со звуком). Реальный размер зависит от сцены. FPS и разрешение не меняются.';
+}
+$('exportBitrate').onchange=refreshExportBitrate;
 function updateSize(){
+  refreshExportBitrate();
   const size=Number($('size').value), ratio=$('blurBackground').checked&&$('canvasRatio').value!=='same'?$('canvasRatio').value:$('ratio').value;
   const dims={'9:16':[1080,1920],'4:5':[1080,1350],'5:4':[1350,1080],'1:1':[1080,1080],
     '3:4':[1080,1440],'2:3':[1080,1620],'4:3':[1440,1080],'16:9':[1920,1080],'21:9':[2520,1080],
@@ -1810,7 +1827,7 @@ function buildRenderPayload(start,end){
     season:uploadedId?'':$('season').value,episode:uploadedId?'':$('episode').value,
     voice:uploadedId?'':$('voice').value,start,end,
     ...blurSettings(),
-    render_speed:$('renderSpeed').value,
+    render_speed:$('renderSpeed').value,export_bitrate:$('exportBitrate').value,
     ratio:$('ratio').value,size:Number($('size').value),fps:$('fps').value,
     face_tracking:$('face').checked,face_focus:$('faceFocus').value,
     captions:$('captions').checked,
@@ -2004,7 +2021,7 @@ openPanel(uploadedId?1:0);
 // API keys, paid API authorization and AI analysis configuration.
 const fullPresetStorageKey='filmStudioVisualPresetsV1';
 const fullPresetFields=[
-  'ratio','size','fps','renderSpeed','face','faceFocus',
+  'ratio','size','fps','renderSpeed','exportBitrate','face','faceFocus',
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionCensor','captionSize',
   'captionCase','captionPosition','captionOffset',
@@ -2047,6 +2064,7 @@ function restoreFullPreset(settings){
   resetVivid();$('vividEnabled').checked=false;
   $('faceBeautyEnabled').checked=false;$('faceSmooth').value='100';$('faceTone').value='60';
   $('captionCensor').checked=true;
+  $('exportBitrate').value='high';
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
     if(el.type==='checkbox'){
