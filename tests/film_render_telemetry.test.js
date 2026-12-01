@@ -19,4 +19,9 @@ test('phase durations, retry reset and real progress',()=>{
   context.apply(state,{kind:'phase',key:'export',title:'Экспорт'},25000);
   assert.equal(state.phases[0].end_ms,25000);
   assert.equal(state.phases[1].start_ms,25000);
+  context.apply(state,{kind:'phase_error',message:'GPU failed'},27000);
+  context.apply(state,{kind:'phase',key:'motion',title:'CPU fallback'},30000);
+  assert.equal(state.phases[1].failed,true);
+  assert.equal(state.phases[1].error,'GPU failed');
+  assert.equal(state.phases[1].end_ms,27000);
 });
