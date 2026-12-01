@@ -42,3 +42,20 @@ class FaceSmoothTests(unittest.TestCase):
         self.assertTrue(np.array_equal(before[108:111,94:123],frame[108:111,94:123]))
         self.assertLessEqual(int(np.max(np.abs(frame[74:83,100:121].astype(int)-before[74:83,100:121].astype(int)))),4)
         self.assertLessEqual(int(np.max(np.abs(frame.astype(int)-before.astype(int)))),28)
+
+    def test_strong_skin_retouch_reports_real_pixel_changes(self):
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            self.skipTest("OpenCV not installed")
+        frame=np.full((120,120,3),(90,135,180),np.uint8)
+        frame[::2,::2]+=10
+        original=frame.copy()
+        stats={"regions":0,"pixels":0}
+        beauty_face(frame,(10,10,100,100),cv2,np,1.0,0.0,stats=stats)
+        self.assertEqual(stats["regions"],1)
+        self.assertGreater(stats["pixels"],100)
+        self.assertLess(float(frame[60:75,40:80].std(axis=(0,1)).mean()),
+                        .4*float(original[60:75,40:80].std(axis=(0,1)).mean()))
+        self.assertTrue(np.array_equal(original[36:54,28:92],frame[36:54,28:92]))
