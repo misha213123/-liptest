@@ -12,6 +12,10 @@ const ROOT = path.resolve(__dirname, '..');
 const SESSIONS = path.join(ROOT, 'output', 'sessions');
 const PUBLIC = path.join(__dirname, 'public');
 const PORT = process.env.PORT || 3000;
+// Desktop launcher is local-only. Existing manual/remote startup is unchanged.
+const DESKTOP_TOKEN = process.env.CLIPPER_DESKTOP_TOKEN || '';
+delete process.env.CLIPPER_DESKTOP_TOKEN;
+let desktopStopping = false;
 const isWin = process.platform === 'win32';
 // Use the project virtual environment before global Python.
 // A system Python can have cv2 but lack yt_dlp, breaking preview/AI jobs.
@@ -445,6 +449,40 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const p = u.pathname;
   try {
+    if (DESKTOP_TOKEN) {
+      // Prevent DNS rebinding and cross-origin browser API requests.
+      const host = String(req.headers.host || '');
+      const origin = String(req.headers.origin || '');
+      if (!isLocalRequest(req) || !['127.0.0.1:'+PORT,'localhost:'+PORT].includes(host)
+          || (origin && origin !== 'http://'+host)
+          || req.headers['sec-fetch-site'] === 'cross-site') {
+        return json(res,403,{error:'Desktop server accepts same-origin local requests only.'});
+      }
+      if (desktopStopping) return json(res,503,{error:'Desktop server is stopping.'});
+    }
+    if (p === '/api/desktop/status' || p === '/api/desktop/stop') {
+      const provided = Buffer.from(String(req.headers['x-auto-clipper-desktop'] || ''));
+      const expected = Buffer.from(DESKTOP_TOKEN);
+      if (!DESKTOP_TOKEN || !isLocalRequest(req) || provided.length !== expected.length
+          || !crypto.timingSafeEqual(provided, expected)) {
+        return json(res,403,{error:'Desktop launcher authorization required.'});
+      }
+      const jobs = [CREATE_JOB, TRANS_JOB, STREAMER_PREVIEW_JOB, STREAMER_HIGHLIGHT_PREVIEW_JOB,
+        STREAMER_ANALYZE_JOB, STREAMER_RENDER_JOB, FILM_RENDER_JOB, FILM_HIGHLIGHTS_JOB,
+        ...RENDER_JOBS.values(), ...PROCESS_JOBS.values(), ...REFIND_JOBS.values(),
+        ...STORY_JOBS.values(), ...FB_JOBS.values()];
+      const busy = FILM_PREVIEW_BUSY || FILM_PRO_COLOR_BUSY || jobs.some(j=>j && j.code === undefined);
+      if (p === '/api/desktop/status' && req.method === 'GET') return json(res,200,{ok:true,busy});
+      if (p === '/api/desktop/stop' && req.method === 'POST') {
+        if (busy) return json(res,409,{error:'Finish running jobs before updating.'});
+        desktopStopping=true;
+        json(res,200,{ok:true});
+        server.close(()=>process.exit(0));
+        setTimeout(()=>process.exit(0),1000).unref();
+        return;
+      }
+      return json(res,405,{error:'Method not allowed.'});
+    }
     // --- public routes (auth is disabled) ---
     // Old login URL now redirects straight to the app.
     if (p === '/login.html') {
@@ -3045,4 +3083,8 @@ process.on('exit', () => {
   stopFilmProcessTree(FILM_HIGHLIGHTS_JOB);
 });
 
-server.listen(PORT, () => console.log(`http://localhost:${PORT}  (auth: disabled)`));
+if (DESKTOP_TOKEN) {
+  server.listen(Number(PORT), '127.0.0.1', () => console.log('Auto-Clipper Desktop: http://127.0.0.1:'+PORT));
+} else {
+  server.listen(PORT, () => console.log(`http://localhost:${PORT}  (auth: disabled)`));
+}
