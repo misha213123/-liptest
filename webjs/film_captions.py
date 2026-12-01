@@ -348,6 +348,25 @@ def append_title(ass_path: Path, width: int, height: int, duration: float,
         raise ValueError("Положение текста должно быть от 5 до 95%.")
     if not math.isfinite(duration) or duration<=0:
         raise ValueError("Неверная длительность верхнего текста.")
+    mode=job.get("title_time_mode","full")
+    if mode not in ("full","interval"):
+        raise ValueError("Неизвестный режим времени текста.")
+    begin,stop=0.,duration
+    if mode=="interval":
+        begin=float(job.get("title_start",0))
+        stop=float(job.get("title_end",5))
+        if not all(math.isfinite(v) for v in (begin,stop)) or begin<0 or stop<=begin:
+            raise ValueError("Укажи правильное время показа верхнего текста.")
+        stop=min(stop,duration)
+        if stop-begin<.04:
+            raise ValueError("Интервал верхнего текста вне выбранного клипа.")
+    effect=job.get("title_effect","none")
+    if effect not in ("none","fade","pop","slide_up","slide_down","slide_left","slide_right"):
+        raise ValueError("Неизвестный эффект верхнего текста.")
+    seconds=float(job.get("title_effect_seconds",.5))
+    if not math.isfinite(seconds) or not .1<=seconds<=2:
+        raise ValueError("Длительность эффекта должна быть от 0.1 до 2 секунд.")
+    ms=max(1,round(min(seconds,stop-begin)*1000))
     content,_=subtitle_ass([],width,height,style,78,size_percent=size,
                            letter_case=case,font_family=font_family)
     style_line=next(line for line in content.splitlines() if line.startswith("Style: Default,"))
@@ -363,8 +382,20 @@ def append_title(ass_path: Path, width: int, height: int, duration: float,
         existing,_=subtitle_ass([],width,height)
     existing=existing.replace("\n[Events]\n","\n"+title_style+"\n\n[Events]\n",1)
     value=r"\N".join(apply_caption_case(line,case,STYLES[style]["uppercase"]) for line in lines)
-    # No karaoke or fade: the title is visible throughout the selected clip.
-    pos=r"{\an5\q0\pos("+str(round(width*x/100))+","+str(round(height*y/100))+")}"
-    event=f"Dialogue: 1,{stamp(0)},{stamp(duration)},TopTitle,,0,0,0,,{pos}{value}"
+    px,py=round(width*x/100),round(height*y/100)
+    tags=r"\an5\q2"
+    if effect.startswith("slide_"):
+        dx,dy={"slide_up":(0,round(height*.08)),
+               "slide_down":(0,-round(height*.08)),
+               "slide_left":(round(width*.12),0),
+               "slide_right":(-round(width*.12),0)}[effect]
+        tags+=rf"\move({px+dx},{py+dy},{px},{py},0,{ms})"
+    else:
+        tags+=rf"\pos({px},{py})"
+    if effect=="fade":
+        tags+=rf"\fad({ms},0)"
+    elif effect=="pop":
+        tags+=rf"\fscx65\fscy65\t(0,{ms},\fscx100\fscy100)"
+    event=f"Dialogue: 1,{stamp(begin)},{stamp(stop)},TopTitle,,0,0,0,,{{{tags}}}{value}"
     ass_path.write_text(existing.rstrip()+"\n"+event+"\n",encoding="utf-8")
     return True
