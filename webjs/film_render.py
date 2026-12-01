@@ -41,7 +41,7 @@ from film_video2x import (
 from film_runtime import face_detector, optional_profile_detector, transcribe_segments
 from film_openai import transcribe_openai, availability as openai_availability
 from film_openai_max import transcribe_max
-from film_captions import save_ass, STYLES, validate as validate_caption_style
+from film_captions import save_ass, append_title, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
 from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_pro_color import pro_filters
@@ -1024,6 +1024,9 @@ def render(job: dict) -> dict:
     if fps_convert and not fast:
         vf.append(f"fps={int(fps)}")
     caption_count = 0
+    ass = out / "subtitles.ass"
+    # Avoid carrying a stale overlay into a rerender of the same job.
+    ass.unlink(missing_ok=True)
     if bool(job.get("captions", True)):
         ui_phase("captions","Подготовка субтитров")
         ass, caption_count = _make_subtitles(
@@ -1043,6 +1046,26 @@ def render(job: dict) -> dict:
             str(job.get("caption_font") or ""),
             job.get("caption_censor", True) is True,
         )
+    dialogue_count = caption_count
+    title_added = False
+    if job.get("title_enabled") is True and str(job.get("title_text") or "").strip():
+        title_font_family = ""
+        title_font = str(job.get("title_font") or "")
+        title_style, _ = validate_caption_style(str(job.get("title_style") or "bold"),78)
+        if title_font:
+            from film_fonts import ensure_font
+            import shutil
+            font_file,title_font_family=ensure_font(title_font,bool(STYLES[title_style]["bold"]))
+            font_dir=out / "caption_fonts"
+            font_dir.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(font_file,font_dir / font_file.name)
+        title_added=append_title(ass,
+            canvas_w if blur_enabled else (target_w if detail_requested else render_w),
+            canvas_h if blur_enabled else (target_h if detail_requested else render_h),
+            duration,job,title_font_family)
+        if title_added:
+            caption_count += 1
+            print("[title] Static text overlay prepared for final MP4.",flush=True)
     compose_inline = blur_enabled and not ai_enabled and not detail_requested
     # Leave AI intermediates unrestricted. If a separate canvas pass is
     # expected, apply the delivery bitrate there instead of compressing twice.
@@ -1410,7 +1433,7 @@ def render(job: dict) -> dict:
         "width": finished["width"], "height": finished["height"],
         "fps": finished["fps"],
         "source_resolution": str(iw) + "x" + str(ih),
-        "captions": caption_count, "tracked_samples": len(centres),
+        "captions": dialogue_count, "title_added":title_added, "tracked_samples": len(centres),
         "optical_flow": optical,
         "face_beauty": {
             "enabled": beauty_enabled and beauty_opts["beauty"],
