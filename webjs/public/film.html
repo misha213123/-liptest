@@ -726,6 +726,7 @@
           <div class="grid2" style="margin-top:12px">
             <div><label for="faceSmooth">Сглаживание кожи <strong id="faceSmoothVal">100%</strong></label><input id="faceSmooth" type="range" min="0" max="100" step="1" value="100"></div>
             <div><label for="faceTone">Выравнивание тона <strong id="faceToneVal">60%</strong></label><input id="faceTone" type="range" min="0" max="100" step="1" value="60"></div>
+            <div><button id="beautyMax" type="button" class="secondary">Максимальная ретушь</button></div>
           </div>
           <p class="hint">100% — сильное сглаживание текстуры кожи с защитой глаз, носа, губ и контура лица. Ретушь не должна превращать черты лица в размытую маску. Обрабатываются обнаруженные лица, а не весь кадр. Работает независимо от Vivid и Video2X; добавляет отдельный локальный этап рендера.</p>
           </div>
@@ -799,6 +800,7 @@
         <div class="preview-tools"><button id="editPreviewBtn" type="button">Редактируемый кадр</button><button id="showResultBtn" class="secondary" type="button" disabled>Готовый MP4</button></div>
         <div id="previewFontState" role="status">Шрифт: по шаблону · пример оформления</div>
         <div id="previewFrameMeta" class="hint">Кадр ещё не загружен</div>
+        <div id="beautyPreviewInfo" class="hint" role="status">Ретушь: нет данных</div>
         <div class="preview-tools"><button id="aiStillTest" type="button" class="secondary">AI-детализация · тест кадра</button></div>
         <p class="hint">Обычная миниатюра быстрая; AI-тест одного кадра через Real-ESRGAN NCNN Vulkan запускается только по кнопке. Нужен установленный AI Detail Restore. Для видео используется отдельный Video2X.</p>
         <div class="full-preset-box">
@@ -1124,6 +1126,7 @@ function refreshFaceBeauty(){
   }
 }
 $('faceBeautyEnabled').onchange=()=>{refreshFaceBeauty();updateVividPreview()};
+$('beautyMax').onclick=()=>{$('faceBeautyEnabled').checked=true;$('faceSmooth').value='100';$('faceTone').value='100';refreshFaceBeauty();updateVividPreview();};
 for(const id of ['faceSmooth','faceTone']){
   $(id).oninput=()=>{refreshFaceBeauty();scheduleFilmPreview()};
   $(id).onchange=()=>{refreshFaceBeauty();updateVividPreview()};
@@ -1595,6 +1598,8 @@ async function loadFilmPreview(neural=false,scene=null){
     const display=$('previewImage');
     previewGraded=source;
     previewOriginal=result.before_image_data||source;
+    const beauty=result.beauty;
+    $('beautyPreviewInfo').textContent=!payload.face_beauty?'Ретушь: выключена':!beauty?'Ретушь: нет диагностики':!beauty.enabled?'Ретушь: сила 0%':!beauty.faces?'Ретушь: лицо не найдено':!beauty.changed_pixels?'Ретушь: лицо найдено, заметных изменений нет':'Ретушь: лиц '+beauty.faces+' · изменено областей '+beauty.retouched_regions+' · пикселей '+beauty.changed_pixels.toLocaleString('ru-RU');
     display.src=showProcessed?previewGraded:previewOriginal;
     if(result.width&&result.height){stillDimensions=[result.width,result.height];setPreviewGeometry(...stillDimensions);}
     $('previewFrameMeta').textContent='Кадр: '+result.width+'×'+result.height+' · '+Number(result.at).toFixed(2)+' с'+(cinematicRequested?' · Cinematic Detail':'')+(neural?' · AI-тест':'');
