@@ -271,10 +271,39 @@ def encode_resilient(command, duration, **kwargs):
         return encode_with_progress(stable, duration, **kwargs)
 
 
-def encode_accelerated(command, duration, *, turbo=True, **kwargs):
-    if not turbo or "libx264" not in command:
-        return encode_resilient(command, duration, **kwargs)
+EXPORT_BITRATES = {"compact": 8000, "high": 12000, "ultra": 20000}
+
+
+def export_bitrate(profile, size):
+    """Target video bitrate in kbit/s; scale with selected output resolution."""
+    if profile not in EXPORT_BITRATES:
+        raise ValueError("Неизвестный режим размера MP4.")
+    return round(EXPORT_BITRATES[profile] * (size / 1080) ** 2)
+
+
+def delivery_rate_args(kbps):
+    return ["-b:v", f"{kbps}k", "-maxrate", f"{round(kbps*1.25)}k",
+            "-bufsize", f"{kbps*2}k"]
+
+
+def apply_delivery_bitrate(command, kbps):
+    """Replace CRF with one-pass ABR/VBV for final delivery only."""
+    result = list(command)
+    for flag in ("-crf", "-b:v", "-maxrate", "-bufsize"):
+        if flag in result:
+            index = result.index(flag)
+            del result[index:index+2]
+    result[-1:-1] = delivery_rate_args(kbps)
+    return result
+
+
+def encode_accelerated(command, duration, *, turbo=True, delivery_kbps=None, **kwargs):
     cpu = list(command)
+    if delivery_kbps is not None and "libx264" in cpu:
+        cpu = apply_delivery_bitrate(cpu, delivery_kbps)
+        print(f"[export] Target video bitrate {delivery_kbps} kbit/s.", flush=True)
+    if not turbo or "libx264" not in command:
+        return encode_resilient(cpu, duration, **kwargs)
     if "-preset" in cpu:
         cpu[cpu.index("-preset")+1] = "fast"
     if not nvenc_ready():
@@ -299,8 +328,11 @@ def encode_accelerated(command, duration, *, turbo=True, **kwargs):
         if flag in gpu:
             i = gpu.index(flag)
             del gpu[i:i+2]
-    gpu[-1:-1] = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr",
-                   "-cq", crf, "-b:v", "0"]
+    gpu[-1:-1] = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr"]
+    if delivery_kbps is None:
+        gpu[-1:-1] = ["-cq", crf, "-b:v", "0"]
+    else:
+        gpu[-1:-1] = delivery_rate_args(delivery_kbps)
     try:
         print("[gpu] NVIDIA NVENC H.264 active; CPU handles filters.", flush=True)
         return encode_resilient(gpu, duration, **kwargs)
@@ -860,6 +892,8 @@ def render(job: dict) -> dict:
     size = int(job.get("size") or 1080)
     if size not in (1080, 1440, 2160):
         raise ValueError("Допустимые размеры: 1080, 1440, 2160.")
+    bitrate_profile = str(job.get("export_bitrate") or "high")
+    delivery_kbps = export_bitrate(bitrate_profile, size)
     speed_mode = str(job.get("render_speed") or "turbo")
     fast = speed_mode == "fast" and not ai_enabled and not detail_requested
     turbo = speed_mode != "quality"
@@ -1007,6 +1041,11 @@ def render(job: dict) -> dict:
             job.get("caption_censor", True) is True,
         )
     compose_inline = blur_enabled and not ai_enabled and not detail_requested
+    # Leave AI intermediates unrestricted. If a separate canvas pass is
+    # expected, apply the delivery bitrate there instead of compressing twice.
+    separate_canvas = blur_enabled and not compose_inline and (
+        (target_w, target_h) != (canvas_w, canvas_h) or caption_count > 0)
+    final_kbps = None if separate_canvas else delivery_kbps
     if compose_inline and (render_w, render_h) != (canvas_w, canvas_h):
         vf.append(blur_canvas_filter(render_w, render_h, canvas_w, canvas_h, job.get("blur_strength", 35)))
     # In fast mode denoise, LUT, scaling and blur run at source FPS; only
@@ -1146,7 +1185,7 @@ def render(job: dict) -> dict:
                 "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart",
                 str(prepared),
             ]
-            encode_accelerated(cmd, duration, turbo=turbo, progress_start=79, progress_span=19,
+            encode_accelerated(cmd, duration, turbo=turbo, delivery_kbps=final_kbps, progress_start=79, progress_span=19,
                                stage="Этап 2/2: цвет, субтитры и MP4")
             print(f"[timing] Final export: {time.monotonic()-final_started:.1f} s",flush=True)
         else:
@@ -1154,7 +1193,8 @@ def render(job: dict) -> dict:
                      "Подготовка видео для нейросети" if ai_enabled or detail_requested else "Обработка изображения и кодирование MP4")
             final_started=time.monotonic()
             encode_accelerated(
-                cmd, duration, turbo=turbo, timeout=10800, progress_start=62,
+                cmd, duration, turbo=turbo, delivery_kbps=final_kbps if prepared == dest else None,
+                timeout=10800, progress_start=62,
                 progress_span=9 if (ai_enabled or detail_requested) else 36,
             )
             print(f"[timing] FFmpeg export: {time.monotonic()-final_started:.1f} s",flush=True)
@@ -1217,7 +1257,7 @@ def render(job: dict) -> dict:
             print("[vivid] Color and skin-tone lift applied after Video2X.",flush=True)
         if caption_count and not blur_enabled:
             final_filters.append(_ass_filter(ass))
-        if final_filters or job.get("video2x_only") is True:
+        if final_filters or job.get("video2x_only") is True or final_kbps is not None:
             ui_phase("export","Финальный экспорт MP4")
             progress("Финальный экспорт MP4", 90)
             normalize_cmd = [
@@ -1229,7 +1269,7 @@ def render(job: dict) -> dict:
                 "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(dest),
             ]
             encode_accelerated(
-                normalize_cmd, duration, turbo=turbo, timeout=10800,
+                normalize_cmd, duration, turbo=turbo, delivery_kbps=final_kbps, timeout=10800,
                 progress_start=90, progress_span=8,
             )
         else:
@@ -1302,7 +1342,7 @@ def render(job: dict) -> dict:
         ]
         # Do not delete the prepared fallback until final MP4 is written.
         encode_accelerated(
-            finish_command, duration, turbo=turbo, timeout=10800,
+            finish_command, duration, turbo=turbo, delivery_kbps=final_kbps, timeout=10800,
             progress_start=90, progress_span=8,
         )
         for intermediate in (prepared, out / "ai_detail_restored.mp4"):
@@ -1325,7 +1365,7 @@ def render(job: dict) -> dict:
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_complex_threads", "4" if turbo else "1", "-i", str(dest),
                 "-vf", graph, "-c:v", "libx264", "-preset", "medium", "-crf", "15",
                 "-c:a", "copy", "-movflags", "+faststart", str(canvas_output),
-            ], duration, turbo=turbo, progress_start=98, progress_span=1)
+            ], duration, turbo=turbo, delivery_kbps=delivery_kbps, progress_start=98, progress_span=1)
             canvas_output.replace(dest)
             finished = probe(dest)
     ui_phase("verify","Проверка и сохранение готового ролика")
@@ -1344,6 +1384,8 @@ def render(job: dict) -> dict:
     return {
         "ok": True, "id": job_id, "file": "final.mp4",
         "export_name": export_name,
+        "export_bitrate": bitrate_profile, "target_video_kbps": delivery_kbps,
+        "size_bytes": dest.stat().st_size,
         "width": finished["width"], "height": finished["height"],
         "fps": finished["fps"],
         "source_resolution": str(iw) + "x" + str(ih),
