@@ -1,4 +1,4 @@
-param([ValidateSet('Launch','Update')][string]$Mode='Launch')
+param([ValidateSet('Launch','Update')][string]$Mode='Launch',[switch]$ConfirmedUpdate)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $homeDir=Join-Path $env:LOCALAPPDATA 'AutoClipperDesktop'
@@ -88,7 +88,7 @@ try {
         if(!$status -or $session.root -ne $root){throw 'Port 3000 is already occupied. Finish any render and close the old Auto-Clipper terminal, then use the desktop shortcut.'}
         if($Mode -ne 'Update'){return}
         if($status.busy){throw 'A job is running. Finish all rendering and analysis before updating.'}
-        if(!(Ask 'Close the idle local server, download repository updates and restart? Close other Auto-Clipper windows and finish uploads first.')){return}
+        if(!$ConfirmedUpdate -and !(Ask 'Close the idle local server, download repository updates and restart? Close other Auto-Clipper windows and finish uploads first.')){return}
         Invoke-RestMethod -Uri "$url/api/desktop/stop" -Method Post -Headers @{'X-Auto-Clipper-Desktop'=$session.token} -TimeoutSec 5 | Out-Null
         for($n=0;$n -lt 50 -and (Port-Open);$n++){Start-Sleep -Milliseconds 200}
         if(Port-Open){throw 'Server has not stopped; no update applied.'}

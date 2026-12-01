@@ -1,6 +1,6 @@
 {
   "name": "auto-clipper-studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Auto-Clipper desktop application",
   "author": "Auto-Clipper",
   "main": "main.js",
@@ -23,7 +23,8 @@
       "main.js",
       "loading.html",
       "icon.png",
-      "package.json"
+      "package.json",
+      "preload.js"
     ],
     "extraResources": [
       {

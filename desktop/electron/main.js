@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,Menu,dialog,shell,session}=require('electron');
+const {app,BrowserWindow,Menu,dialog,shell,ipcMain,globalShortcut}=require('electron');
 const {spawn}=require('node:child_process');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -31,8 +31,8 @@ function bootstrap(mode){
   return new Promise((resolve,reject)=>{
     const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
     const script=app.isPackaged?path.join(process.resourcesPath,'bootstrap.ps1'):path.join(__dirname,'bootstrap.ps1');
-    child=spawn(ps,['-NoLogo','-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode],
-      {windowsHide:false,stdio:['ignore','pipe','pipe']});
+    child=spawn(ps,['-NoLogo','-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode,...(mode==='Update'?['-ConfirmedUpdate']:[])],
+      {windowsHide:true,stdio:['ignore','pipe','pipe']});
     let tail='';
     for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{tail=(tail+b.toString()).slice(-9000)});
     child.once('error',e=>{child=null;reject(e)});
@@ -66,8 +66,10 @@ async function prepare(mode){
 }
 function makeWindow(){
   win=new BrowserWindow({width:1550,height:950,minWidth:920,minHeight:620,backgroundColor:'#19171b',title:'Auto-Clipper Studio',
-    icon:path.join(__dirname,'icon.png'),webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
+    icon:path.join(__dirname,'icon.png'),webPreferences:{preload:path.join(__dirname,'preload.js'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
   const wc=win.webContents;
+  win.setAutoHideMenuBar(false);
+  win.setMenuBarVisibility(true);
   wc.on('will-navigate',(e,url)=>{if(!local(url))e.preventDefault()});
   wc.on('will-redirect',(e,url)=>{if(!local(url))e.preventDefault()});
   wc.setWindowOpenHandler(({url})=>{
@@ -90,7 +92,7 @@ function makeWindow(){
   win.on('closed',()=>{win=null});
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {label:'Auto-Clipper',submenu:[
-      {label:'Обновить из GitHub',click:()=>prepare('Update')},
+      {label:'Обновить из GitHub',accelerator:'Ctrl+Shift+U',click:()=>prepare('Update')},
       {label:'Повторить запуск',click:()=>prepare('Launch')},
       {label:'Открыть папку проекта',click:async()=>{
         try{const state=JSON.parse(fs.readFileSync(path.join(stateDir,'settings.json'),'utf8').replace(/^\uFEFF/,''));if(typeof state.root==='string')await shell.openPath(state.root)}catch{dialog.showMessageBox(win,{message:'Папка проекта ещё не выбрана.'})}
@@ -101,6 +103,10 @@ function makeWindow(){
   ]));
   prepare('Launch');
 }
+ipcMain.handle('desktop:update',async event=>{
+  if(!win||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||!local(event.senderFrame.url))return;
+  await prepare('Update');
+});
 if(!app.requestSingleInstanceLock()){app.quit();}
 else{
   app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});
