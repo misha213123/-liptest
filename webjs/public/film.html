@@ -1485,6 +1485,11 @@ async function loadSavedFilmPlan(){
     if(data.plan?.result){
       highlightsSource=key;
       displayFilmHighlights(data.plan.result,saved);
+      if(selectedHighlight&&uploadedId){
+        $('start').value=formatHighlightTime(selectedHighlight.start);
+        $('end').value=formatHighlightTime(selectedHighlight.end);
+        rememberFilmRange();scheduleFilmPreview();
+      }
       $('highlightsProgress').hidden=true;$('highlightsLog').hidden=true;
       status('savedFilmPlanHint','Загружено '+foundHighlights.length+' сохранённых моментов. Повторный анализ не нужен.');
     }else status('savedFilmPlanHint','Для этого видео ещё нет сохранённого плана.');
@@ -1622,6 +1627,7 @@ async function pollFilmHighlights(){
     if(data.result&&data.result.ok){
       if(sameHighlightSource()){
         displayedPlanSource=highlightsSource;displayFilmHighlights(data.result,sourceState());
+        $('highlightsLog').hidden=true;$('highlightsProgress').hidden=true;
         status('savedFilmPlanHint','План сохранён для этого видео.');
         refreshSavedFilmPlans();
       }else loadSavedFilmPlan();

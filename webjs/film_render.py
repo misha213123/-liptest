@@ -1003,7 +1003,8 @@ def render(job: dict) -> dict:
         input_args = ["-ss", str(start), "-i", str(source), "-t", str(duration)]
     cmd = [
         FFMPEG, "-hide_banner", "-y", "-nostdin",
-        *(["-filter_threads", "4" if turbo else "2"] if clean_hd else []), *input_args,
+        *(["-filter_threads", "4", "-filter_complex_threads", "4"] if fast else
+          (["-filter_threads", "4" if turbo else "2"] if clean_hd else [])), *input_args,
         "-vf", ",".join(vf),
         "-c:v", "libx264", "-preset", "medium" if clean_hd else "slow",
         *(["-threads:v", "6", "-x264-params", "rc-lookahead=20"] if clean_hd else []),
