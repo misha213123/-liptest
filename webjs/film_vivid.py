@@ -57,11 +57,145 @@ def cinematic_values(job):
     return result
 
 
+def adaptive_enabled(job):
+    return job.get("vivid_enabled") is True and job.get("adaptive_ultra_hdr") is True
+
+
+def exposure_samples(source,start,end,top=0,bottom=0):
+    """Bounded low-resolution scene measurements, cached per source/range."""
+    import cv2
+    import numpy as np
+    source=Path(source)
+    duration=end-start
+    if not 0<duration<=300:
+        raise ValueError("Адаптация доступна для отрезков до 5 минут.")
+    stat=source.stat()
+    key=hashlib.sha256(repr((str(source),stat.st_size,stat.st_mtime_ns,
+                             start,end,top,bottom)).encode()).hexdigest()[:32]
+    cache=CACHE/("exposure_v1_"+key+".json")
+    if cache.is_file():
+        try:
+            return json.loads(cache.read_text("utf-8"))
+        except (ValueError,OSError):
+            pass
+    count=max(1,min(100,math.ceil(duration/1.5)))
+    cap=cv2.VideoCapture(str(source))
+    samples=[]
+    last_hist=None
+    last_median=None
+    try:
+        for i in range(count):
+            at=(i+.5)*duration/count
+            cap.set(cv2.CAP_PROP_POS_MSEC,(start+at)*1000)
+            ok,frame=cap.read()
+            if not ok or frame is None:
+                continue
+            h,w=frame.shape[:2]
+            region=frame[max(0,top):h-max(0,bottom),w//8:w-w//8]
+            if not region.size:
+                continue
+            gray=cv2.cvtColor(cv2.resize(region,(160,90)),cv2.COLOR_BGR2GRAY)
+            middle,bright=map(float,np.percentile(gray,(50,90)))
+            hist=np.histogram(gray,bins=16,range=(0,256))[0].astype(float)
+            hist/=max(1,hist.sum())
+            cut=last_hist is not None and (float(np.abs(hist-last_hist).sum())>.65
+                                        or abs(middle-last_median)>32)
+            samples.append([round(at,4),round(middle,2),round(bright,2),bool(cut)])
+            last_hist,last_median=hist,middle
+    finally:
+        cap.release()
+    if not samples:
+        raise RuntimeError("Не удалось измерить освещение сцен.")
+    atomic_write(cache,json.dumps(samples).encode())
+    return samples
+
+
+def adaptive_gamma(middle,bright,strength):
+    # Do not boost fades to black, or daylight scenes with bright highlights.
+    if bright<24:
+        return 1.0
+    dark=clip((125-middle)/100)
+    headroom=clip((245-bright)/135)
+    return 1+ .80*clip(strength/100)*dark*(.25+.75*headroom)
+
+
+def exposure_curve(samples,strength):
+    """Stable values within a scene; abrupt changes only at estimated cuts."""
+    result=[]
+    previous=None
+    for at,mid,high,cut in samples:
+        value=adaptive_gamma(mid,high,strength)
+        if previous is not None and not cut:
+            value=.65*previous+.35*value
+        result.append((at,round(value,4),cut))
+        previous=value
+    return result
+
+
+def exposure_at(curve,t):
+    if t<=curve[0][0]:
+        return curve[0][1]
+    for (a,v,_),(b,w,cut) in zip(curve,curve[1:]):
+        if t<b:
+            if cut:
+                return v if t<(a+b)/2 else w
+            return v+(w-v)*(t-a)/max(.001,b-a)
+    return curve[-1][1]
+
+
+def exposure_expression(curve):
+    """Balanced FFmpeg expression, bounded in length for Windows."""
+    segments=[]
+    for (a,v,_),(b,w,cut) in zip(curve,curve[1:]):
+        if cut:
+            segments.append(((a+b)/2,f"{v:.4f}"))
+            segments.append((b,f"{w:.4f}"))
+        else:
+            expr=f"{v:.4f}+({w-v:.4f})*clip((t-{a:.4f})/{max(.001,b-a):.4f},0,1)"
+            segments.append((b,expr))
+    segments.append((None,f"{curve[-1][1]:.4f}"))
+    def tree(rows):
+        if len(rows)==1:
+            return rows[0][1]
+        m=len(rows)//2
+        return f"if(lt(t,{rows[m-1][0]:.4f}),{tree(rows[:m])},{tree(rows[m:])})"
+    return tree(segments)
+
+
+def adaptive_job(job,source,start,end,top=0,bottom=0,frame_time=None,samples=None):
+    if not adaptive_enabled(job):
+        return job
+    strength=job.get("adaptive_hdr_strength",75)
+    if isinstance(strength,bool) or not isinstance(strength,(int,float)) or not math.isfinite(strength):
+        raise ValueError("Неверная сила Adaptive Ultra HDR.")
+    try:
+        samples=samples or exposure_samples(source,start,end,top,bottom)
+        curve=exposure_curve(samples,strength)
+        gamma=exposure_expression(curve) if frame_time is None else f"{exposure_at(curve,frame_time-start):.4f}"
+        summary=f"Adaptive Ultra HDR: гамма {min(x[1] for x in curve):.2f}–{max(x[1] for x in curve):.2f}"
+        if frame_time is not None:
+            summary+=f"; кадр {float(gamma):.2f}"
+        return {**job,"_adaptive_gamma":gamma,"grade_adaptation":summary}
+    except Exception as exc:
+        print("[adaptive] Scene analysis unavailable: "+str(exc)[:180],flush=True)
+        return {**job,"grade_adaptation":"Adaptive Ultra HDR: анализ недоступен, сохранён ручной цвет"}
+
+
+def select_exposure_frame(samples,mode):
+    usable=[s for s in samples if s[2]>=24] or samples
+    ordered=sorted(usable,key=lambda s:s[1])
+    index=round((len(ordered)-1)*(.15 if mode=="dark" else .85))
+    return ordered[index][0]
+
+
 def cinematic_job(job,source,start,end,top=0,bottom=0):
     """Fixed grade per scene: sample exposure once, avoid per-frame flicker."""
     if job.get("cinematic_enabled") is not True:
         return job
     c=cinematic_values(job)
+    if adaptive_enabled(job):
+        # The new per-scene exposure replaces only the old automatic lift.
+        return job
     darkness=0.0
     try:
         import cv2
@@ -190,6 +324,8 @@ def vivid_filters(job):
     if not target.is_file():
         atomic_write(target,cube(g))
     result=["lut3d=file="+filter_path(target)+":interp=tetrahedral","format=yuv420p"]
+    if adaptive_enabled(job) and job.get("_adaptive_gamma"):
+        result.insert(0,"eq=gamma=\'"+job["_adaptive_gamma"]+"\':gamma_weight=0.85:eval=frame")
     cinema=job.get("cinematic_enabled") is True
     if g["clarity"]:
         result.append(f"unsharp=7:7:{g['clarity']*(.007 if cinema else .003):.3f}:7:7:0")
