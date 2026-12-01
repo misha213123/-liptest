@@ -268,7 +268,12 @@ def clean_hd_filters(job: dict) -> tuple[list[str], list[str]]:
                                "remove_blur": 0, "artifact_reduction": 0,
                                "denoise": 0, "microdetail": 0,
                                "sharpen": 0, "film_grain": 0}))
-    if blur:
+    cas = _percent(job, "cas_strength") / 100
+    if cas:
+        # Contrast adaptive sharpening on luma only, after scaling/grading.
+        # Replaces the second unsharp pass rather than stacking sharpening.
+        post.append(f"cas=strength={cas:.3f}:planes=1")
+    elif blur:
         # Light output edge refinement, not a second aggressive sharpening.
         post.append(f"unsharp=5:5:{.40*blur:.3f}:5:5:0")
     return pre, post
@@ -317,5 +322,8 @@ def color_filters(job: dict, ai_enabled: bool = False, preview: bool = False) ->
                    f"contrast={contrast:.3f}:saturation={saturation:.3f}"]
     filters = cleanup_pre + before + grading
     filters += TONES[tone]
+    if job.get("lut_id") and job.get("lut_id") != "off":
+        from film_luts import lut_filters
+        filters += lut_filters(job)
     filters += cleanup_post + after
     return filters

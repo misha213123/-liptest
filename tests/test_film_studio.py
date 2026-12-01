@@ -974,6 +974,20 @@ class FilmCaptionAndGradeTests(unittest.TestCase):
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr[:1100])
 
+    def test_lut_catalog_mix_and_cas(self):
+        from film_luts import CATALOG, mixed_cube
+        from film_filters import clean_hd_filters
+        self.assertGreaterEqual(len(CATALOG),30)
+        raw=("LUT_3D_SIZE 2\n"+"0.5 0.5 0.5\n"*8).encode()
+        result=mixed_cube(raw,50).decode().splitlines()
+        self.assertEqual(result[-8],"0.25000000 0.25000000 0.25000000")
+        self.assertEqual(result[-1],"0.75000000 0.75000000 0.75000000")
+        with self.assertRaises(ValueError):
+            mixed_cube(b"LUT_3D_SIZE 2\n0 0 0",50)
+        pre,post=clean_hd_filters({"cas_strength":25,"remove_blur":55})
+        self.assertIn("cas=strength=0.250:planes=1",post)
+        self.assertFalse(any(x.startswith("unsharp=") for x in post))
+
     def test_professional_grade_presets_ffmpeg(self):
         import shutil
         import subprocess

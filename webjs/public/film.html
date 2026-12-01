@@ -555,6 +555,18 @@
             <button type="button" class="color-option secondary" data-grade="dark_recovery" aria-pressed="false"><span class="grade-swatch" aria-hidden="true"></span><strong>Dark Scene Recovery</strong><small>Больше деталей в тёмных сценах</small></button>
           </div>
           <div class="grade-current" id="gradeCurrent">Ultra HDR Cinema · SDR</div>
+          <div class="card" style="margin:12px 0;padding:12px">
+            <h2>Библиотека LUT · 54 готовых пресетов</h2>
+            <p class="hint">Оригинальные .cube с GitHub. Выбранный файл скачивается один раз и проверяется. LUT работает поверх текущей цветокоррекции.</p>
+            <label for="lutChoice">Готовый LUT</label><select id="lutChoice"><option value="off">Без LUT</option><optgroup label="Slay Cinematic · CC BY 4.0"><option value="slay_3413ae50f42d">Cinematic / slay amber</option><option value="slay_b5b22b8c7022">Cinematic / slay fade</option><option value="slay_d4457d962ec8">Cinematic / slay neon</option><option value="slay_546e5b1f19bf">Cinematic / slay film</option><option value="slay_930281ea509e">Cinematic / slay portrait</option></optgroup><optgroup label="Striped Purple · MIT"><option value="striped_5a6709722990">Avant Garde / Amber Haze</option><option value="striped_31263a97fc9a">Avant Garde / Arcade Dayz</option><option value="striped_fbf1d102a8a8">Avant Garde / Blow Me Down</option><option value="striped_8b025c201940">Avant Garde / Caramel Plum Cake</option><option value="striped_5f2540e7cd07">Avant Garde / Cherry Champagne</option><option value="striped_2e140b3680f9">Avant Garde / Pendleton</option><option value="striped_43c8e20f5aa0">Avant Garde / Polaroid Mint Cream</option><option value="striped_6fb33232fc22">Avant Garde / Sugar Plums</option><option value="striped_53bcbd6b9d3e">Avant Garde / Turquoise</option><option value="striped_a73c8e766cfe">Avant Garde / Veggie Crisps</option><option value="striped_99a18a3ea6a5">Avant Garde / Woelfelly Neon</option><option value="striped_877798374915">Cinema Through The Ages / 1910s</option><option value="striped_43e2c4cc4656">Cinema Through The Ages / 1920s</option><option value="striped_18659dc36dea">Cinema Through The Ages / 1930s</option><option value="striped_f1da17bac431">Cinema Through The Ages / 1940s</option><option value="striped_3c84f72aa052">Cinema Through The Ages / 1950s</option><option value="striped_e5b88e571b40">Cinema Through The Ages / 1960s</option><option value="striped_68831626fd3a">Cinema Through The Ages / 1970s</option><option value="striped_aed192a54c04">Cinema Through The Ages / 1980_s</option><option value="striped_410a32128d1f">Drink it in! / Aricha Blend</option><option value="striped_644cec6ddbb5">Drink it in! / Blue Lagoon</option><option value="striped_e15e5f740d10">Drink it in! / Horchata</option><option value="striped_97e75c858a19">Drink it in! / Vanilla Bean</option><option value="striped_ea5c32fc9b10">Film Simulations / Infrared 2</option><option value="striped_1c32ace0c10f">Film Simulations / Infrared</option><option value="striped_d6f85113ee95">Film Simulations / Lomochrome Purple 2</option><option value="striped_cff96706f222">Film Simulations / Lomochrome Purple 3</option><option value="striped_6f486e2a3549">Film Simulations / Lomochrome Purple 4</option><option value="striped_a7995c2654a2">Film Simulations / Lomochrome Purple 5</option><option value="striped_b1dfab39b6fc">Film Simulations / Lomochrome Purple</option><option value="striped_832ba78ca9cc">MISC / Grey Matter</option><option value="striped_eeb25ba4b040">Scenic Moods / December Greens</option><option value="striped_7dc0b591884e">Scenic Moods / Emerald Malaise</option><option value="striped_391c9dc448db">Scenic Moods / Irish Uprising</option><option value="striped_82a104ad5137">Scenic Moods / Philly Fog</option><option value="striped_f7ec17ee9924">Scenic Moods / Sea Turtle</option><option value="striped_33633efb5de7">Scenic Moods / Seagull Cove</option><option value="striped_7c2d4a642f27">Scenic Moods / Snowy Blues</option><option value="striped_e2858335473d">Scenic Moods / Spring Water</option><option value="striped_7bfcd9155d7e">Scenic Moods / Teal Embers</option><option value="striped_d7c50afa6160">Scenic Moods / Teal Supreme</option><option value="striped_fd70fbe242c6">Zoology / Ara</option><option value="striped_ad18554b5725">Zoology / Boa</option><option value="striped_6b7b714a1d66">Zoology / Dodo</option><option value="striped_7947bd67ebbb">Zoology / Great Auk</option><option value="striped_a01e74be12d2">Zoology / Kraken</option><option value="striped_6347c60c2973">Zoology / Lobster</option><option value="striped_6921604862fa">Zoology / Moa</option><option value="striped_7cece09e0d01">Zoology / Tiger</option></optgroup></select>
+            <div class="grid2" style="margin-top:10px">
+              <div><label for="lutStrength">Интенсивность LUT <strong id="lutStrengthVal">50%</strong></label><input id="lutStrength" type="range" min="0" max="100" value="50" disabled></div>
+              <div><label for="casStrength">Адаптивная резкость CAS <strong id="casStrengthVal">0%</strong></label><input id="casStrength" type="range" min="0" max="100" value="0"></div>
+            </div>
+            <p class="hint" id="lutCredit">Источники: <a href="https://github.com/stripedpurple/color-grading-luts" target="_blank" rel="noopener">Striped Purple (MIT)</a> и <a href="https://github.com/slaycamera/luts" target="_blank" rel="noopener">slay (CC BY 4.0)</a>. При публикации с LUT slay укажи: LUTs: slay — https://www.slaycamera.com/ (CC BY 4.0; intensity adjusted).</p>
+            <button type="button" class="secondary" id="neutralLutBase">Нейтральная база + CAS 25%</button>
+            <p class="hint">Нейтральная база отключает дополнительную цветокоррекцию и оставляет выбранный LUT. CAS повышает локальную чёткость, но не восстанавливает потерянные детали.</p>
+          </div>
           <label class="toggle"><input id="gradeAdaptive" type="checkbox" checked> Автоэкспозиция по всему клипу · без скачков яркости</label>
           <p class="hint">Оценивает несколько кадров и использует постоянную поправку для всего клипа. Без API.</p>
           <button id="smoothPresetBtn" type="button" class="secondary" style="width:100%;padding:10px">Сбросить цвет на Ultra HDR Cinema</button>
@@ -836,6 +848,8 @@ function imageSettings(){
   return {
     clean_hd:true, enhance:true, grade_preset:currentGrade,
     grade_adaptive:$('gradeAdaptive').checked,
+    lut_id:$('lutChoice').value,lut_strength:Number($('lutStrength').value),
+    cas_strength:Number($('casStrength').value),
     gamma:Number($('gradeGamma').value),brightness:Number($('gradeBrightness').value)/100,
     grade_shadows:Number($('gradeShadows').value),grade_highlights:Number($('gradeHighlights').value),
     grade_clarity:Number($('gradeClarity').value),
@@ -879,6 +893,28 @@ for(const id of ['saturation','contrast','removeGrain','removeBlur','gradeBright
   $(id).onchange=()=>{currentGrade='custom';refreshImageLabels();displayGrade();scheduleFilmPreview();};
 }
 $('gradeAdaptive').onchange=scheduleFilmPreview;
+function refreshLutLabels(){
+  $('lutStrengthVal').textContent=$('lutStrength').value+'%';
+  $('casStrengthVal').textContent=$('casStrength').value+'%';
+  $('lutStrength').disabled=$('lutChoice').value==='off';
+}
+$('lutChoice').onchange=()=>{
+  refreshLutLabels();
+  if(uploadedId)status('previewStatus','Подготавливаю LUT. При первом выборе требуется интернет.');
+  scheduleFilmPreview();
+};
+for(const id of ['lutStrength','casStrength']){
+  $(id).oninput=refreshLutLabels;
+  $(id).onchange=scheduleFilmPreview;
+}
+$('neutralLutBase').onclick=()=>{
+  currentGrade='custom';
+  for(const [id,value] of Object.entries({saturation:1,contrast:1,gradeBrightness:0,gradeGamma:1,
+    gradeShadows:0,gradeHighlights:0,gradeClarity:0,gradeTone:'neutral',removeGrain:0,removeBlur:0,casStrength:25}))$(id).value=String(value);
+  $('gradeAdaptive').checked=false;
+  refreshImageLabels();displayGrade();refreshLutLabels();scheduleFilmPreview();
+};
+refreshLutLabels();
 $('cancelFilmBtn').onclick=async()=>{
   if(!busy&&!queueRunning)return;
   queueCancelled=true;
