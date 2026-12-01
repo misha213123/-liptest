@@ -533,7 +533,7 @@ const server = http.createServer((req, res) => {
     const published=p.match(/^\/film-exports\/(video|download)\/([^/]+)$/);
     if(published && req.method==='GET'){
       const name=decodeURIComponent(published[2]);
-      if(!name.endsWith('.mp4')||name!==path.basename(name)||/[\\/\x00-\x1f]/.test(name))return json(res,400,{error:'Неверное имя.'});
+      if(!name.endsWith('.mp4')||name.startsWith('.')||name!==path.basename(name)||/[\\/:<>"|?*\x00-\x1f]/.test(name))return json(res,400,{error:'Неверное имя.'});
       return sendFile(req,res,path.join(ROOT,'output','film_exports',name),published[1]==='download',name);
     }
     // --- public routes: video stream & download (tanpa auth) ---

@@ -9,7 +9,7 @@ from film_exports import publish_final
 class FilmOutputTests(unittest.TestCase):
     def test_partial_censor(self):
         self.assertEqual(caption_text("Блять, сука! рубля, хлеб, страхуй.",True,True),
-                         "Б*#*ь с*#а рубля хлеб страхуй")
+                         "Бл*#ь с*#а рубля хлеб страхуй")
         self.assertEqual(caption_text("бля!",False,True),"б*я!")
         self.assertEqual(caption_text("бля",False,False),"бля")
     def test_flat_export(self):

@@ -139,10 +139,11 @@ def censor_text(text: str) -> str:
         word=match.group(0)
         if not _OBSCENE.fullmatch(word):
             return word
-        # Always preserve the initial and final letters. Mask only 1–3
+        # Always preserve the initial and final letters. Mask only 1–2
         # internal letters; punctuation removal has already happened.
-        count=min(3,max(1,len(word)-2))
-        return word[0]+"*#*"[:count]+word[1+count:]
+        count=min(2,max(1,len(word)-2))
+        first=2 if len(word)>=5 else 1
+        return word[:first]+"*#"[:count]+word[first+count:]
     return _WORD.sub(mask,text)
 
 
