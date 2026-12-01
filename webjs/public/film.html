@@ -554,12 +554,13 @@
         <p class="hint">При одинаковом формате кадра и холста (например 5:4) весь очищенный исходник помещается в холст без растягивания, а свободные поля размываются. При разных форматах сохраняется выбранное кадрирование.</p>
         <div class="card" style="margin:18px 0 0;border-color:#94613a;background:#32241e">
           <h2>Video2X · AI 4K</h2>
+          <label class="toggle"><input id="video2xEnabled" type="checkbox"> Включить Video2X · AI-апскейл</label>
+          <p class="hint">Без галочки Video2X не запускается. Vivid 8K Look, плавность и субтитры работают отдельно.</p>
           <p class="hint">Video2X — основной движок AI-детализации. Ниже отдельная цветокоррекция Vivid 8K Look. Всё локально, без API.</p>
           <label for="video2xModel">Модель улучшения</label>
           <select id="video2xModel">
             <option value="realesrgan-plus" selected>Real-ESRGAN Plus · фильмы и сериалы (x4)</option>
             <option value="realesr-animevideov3">Real-ESRGAN AnimeVideo · анимация (x2)</option>
-            <option value="off">Без AI · исходное сравнение</option>
           </select>
           <p class="hint">Сохраняется существующая интерполяция движения. Субтитры накладываются после AI-апскейла. Выходной размер задаётся выше. Нативное качество 4K не гарантируется.</p>
           <button type="button" class="secondary" id="video2xTest">Тест Video2X · первые 5 секунд отрезка</button>
@@ -891,16 +892,22 @@ refreshVivid();
 
 function imageSettings(){
   return {
-    video2x_only:true,video2x_upscale:$('video2xModel').value,video2x_rife:1,
+    video2x_only:true,video2x_upscale:$('video2xEnabled').checked?$('video2xModel').value:'off',video2x_rife:1,
     vivid_enabled:$('vividEnabled').checked,
     vivid_values:Object.fromEntries(Object.entries(vividKeys).map(([id,key])=>[key,Number($(id).value)])),
     clean_hd:false,enhance:false,remove_grain:0,remove_blur:0,
     face_beauty:false,smart_colors:false,ai_detail_restore:false,ai_detail_preview:false
   };
 }
-$('video2xModel').onchange=()=>{
-  status('video2xStatus',$('video2xModel').value==='off'?'AI отключён: обычный экспорт для сравнения.':'Video2X будет применён при рендере. Для проверки запусти тест 5 секунд.');
-};
+function refreshVideo2x(){
+  const enabled=$('video2xEnabled').checked;
+  $('video2xModel').disabled=!enabled;
+  $('video2xTest').disabled=!enabled;
+  status('video2xStatus',enabled?'Video2X включён для следующего рендера.':'Video2X выключен. Обычный рендер; Vivid 8K Look работает независимо.');
+}
+$('video2xEnabled').onchange=refreshVideo2x;
+$('video2xModel').onchange=refreshVideo2x;
+refreshVideo2x();
 $('cancelFilmBtn').onclick=async()=>{
   if(!busy&&!queueRunning)return;
   queueCancelled=true;
@@ -1642,7 +1649,7 @@ $('renderBtn').onclick=()=>runRenderQueue([{start:timestamp($('start').value),en
 $('video2xTest').onclick=()=>{
   const start=timestamp($('start').value),end=timestamp($('end').value);
   if(!Number.isFinite(start)||!Number.isFinite(end)||end-start<1)return status('video2xStatus','Укажи корректный отрезок.');
-  if($('video2xModel').value==='off')return status('video2xStatus','Выбери модель Video2X.');
+  if(!$('video2xEnabled').checked)return status('video2xStatus','Сначала включи Video2X.');
   runRenderQueue([{start,end:Math.min(end,start+5),title:'Тест Video2X'}]);
 };
 $('renderSelectedBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)))};
@@ -1670,7 +1677,7 @@ const fullPresetFields=[
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionSize',
   'captionCase','captionPosition','captionOffset',
-  'previewPosition','video2xModel','vividEnabled',...Object.keys(vividControls)
+  'previewPosition','video2xEnabled','video2xModel','vividEnabled',...Object.keys(vividControls)
 ];
 function readFullPresets(){
   try{
@@ -1703,6 +1710,9 @@ function restoreFullPreset(settings){
   if(!settings||settings.version!==1||!settings.controls)return false;
   // Preserve old layout/caption presets; obsolete enhancement fields are ignored.
   $('video2xModel').value='realesrgan-plus';
+  // Older templates explicitly selecting AI may retain it; templates without
+  // a saved AI choice must never enable a costly model automatically.
+  $('video2xEnabled').checked=['realesrgan-plus','realesr-animevideov3'].includes(settings.controls.video2xModel);
   resetVivid();$('vividEnabled').checked=false;
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
@@ -1723,7 +1733,7 @@ function restoreFullPreset(settings){
   $('previewPositionLabel').textContent=$('previewPosition').value+'%';
   const offset=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(offset>0?'+':'')+offset.toFixed(2)+' с';
-  $('video2xModel').onchange();refreshVivid();refreshFontList();
+  refreshVideo2x();refreshVivid();refreshFontList();
   showProcessed=true;
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');
