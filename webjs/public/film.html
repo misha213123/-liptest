@@ -1633,7 +1633,7 @@ async function loadFilmPreview(neural=false,scene=null){
       $('previewPosition').value=String(Math.max(0,Math.min(100,(at-start)/(end-start)*100)));
       $('previewPositionLabel').textContent=Number($('previewPosition').value).toFixed(1)+'%';
     }
-    $('adaptivePreviewInfo').textContent=(scene?(scene==='dark'?'Тёмный кадр · ':'Светлый кадр · '):'')+(payload.adaptive_ultra_hdr?(result.grade_adaptation||'Adaptive Ultra HDR'):'Автоосветление выключено · исходные настройки');
+    $('adaptivePreviewInfo').textContent=(scene?(scene==='dark'?'Тёмный кадр · ':'Светлый кадр · '):'')+(payload.adaptive_ultra_hdr?((result.grade_adaptation||'Adaptive Ultra HDR')+(payload.adaptive_hdr_export?' · MP4':' · только предпросмотр, не MP4')):'Adaptive Ultra HDR выключен · обычная цветокоррекция');
     const timeLabel=Number.isFinite(at)?'На отметке '+at.toFixed(1)+' с. ':'';
     status('previewStatus',
       timeLabel+
