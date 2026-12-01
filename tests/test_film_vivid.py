@@ -53,13 +53,29 @@ class VividTests(unittest.TestCase):
         samples=[[1,45,95,False],[3,48,100,False],[5,150,235,True],[7,155,240,False]]
         curve=exposure_curve(samples,75)
         self.assertGreater(curve[0][1],1.3)
-        self.assertEqual(curve[2][1],1.)
-        self.assertEqual(exposure_at(curve,4.1),1.)
-        self.assertGreater(exposure_at(curve,3.9),1.3)
+        self.assertLess(curve[2][1],curve[0][1])
+        self.assertAlmostEqual(exposure_at(curve,3.999),exposure_at(curve,4.001),delta=.001)
+        self.assertAlmostEqual(curve[-1][1],1.,delta=.025)
         self.assertEqual(adaptive_gamma(0,0,100),1.)
         self.assertEqual(adaptive_gamma(40,100,0),1.)
         self.assertLess(select_exposure_frame(samples,"dark"),select_exposure_frame(samples,"light"))
         self.assertIn("if(lt(t,",exposure_expression(curve))
+
+    def test_adaptive_suppresses_single_flash(self):
+        samples=[[1,45,95,False],[2.5,160,240,True],[4,45,95,True]]
+        curve=exposure_curve(samples,75)
+        self.assertEqual(curve[0][1],curve[1][1])
+        self.assertEqual(curve[1][1],curve[2][1])
+
+    def test_adaptive_rate_bound_and_continuity(self):
+        samples=[[1,20,60,False],[2.5,160,240,True],[4,160,240,False],
+                 [5.5,20,60,True],[7,20,60,False]]
+        curve=exposure_curve(samples,100)
+        for i in range(1,481):
+            a=exposure_at(curve,(i-1)/60)
+            b=exposure_at(curve,i/60)
+            self.assertLessEqual(abs(b-a),.221/60)
+        self.assertNotEqual(curve[0][1],curve[-2][1])
 
     def test_adaptive_opt_in_and_manual_controls(self):
         manual=validate({"brightness":2,"contrast":125,"sharpness":90})
