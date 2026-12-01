@@ -612,8 +612,10 @@
           <p class="hint">Установка: официальный CLI 6.4.0 через scripts/install-video2x.ps1. <a href="https://github.com/k4yt3x/video2x" target="_blank" rel="noopener">Video2X на GitHub</a>. Если GPU-обработка не завершится, задача покажет ошибку, а не подменит результат обычным апскейлом.</p>
         </div>
         <div class="card" style="margin:14px 0 0;border-color:#94613a;background:#32241e">
-          <h2>Vivid 8K Look · цвет и свет</h2>
-          <label class="toggle"><input id="vividEnabled" type="checkbox" checked> Включить Vivid 8K Look</label>
+          <h2>Качество изображения · Vivid / Cinematic</h2>
+          <label class="toggle"><input id="vividEnabled" type="checkbox" checked> Включить цвет и детализацию</label>
+          <div class="grid2" style="margin-top:10px"><button type="button" class="secondary" id="vividReset">Пресет Vivid</button><button type="button" id="cinemaPreset">Пресет Cinematic Detail</button></div>
+          <p class="hint">Один набор параметров для миниатюры и MP4. Пресеты меняют видимые ползунки, а не скрытые значения.</p>
           <p class="hint">Живая цветокоррекция после Video2X, без дополнительных AI-запросов. Осветление кожи действует по оттенку, не распознаёт людей и может затронуть похожие цвета фона. Эффект SDR, не настоящее 8K.</p>
           <div class="grid2" style="margin-top:10px">
             <div><label for="vividBrightness">Яркость <strong id="vividBrightnessVal">4.5</strong></label><input id="vividBrightness" type="range" min="-20" max="25" step="0.5" value="4.5"></div>
@@ -632,10 +634,17 @@
             <div><label for="vividDeblock">Артефакты сжатия <strong id="vividDeblockVal">15</strong></label><input id="vividDeblock" type="range" min="0" max="100" step="1" value="15"></div>
             <div><label for="vividProtect">Защита мелких деталей <strong id="vividProtectVal">65</strong></label><input id="vividProtect" type="range" min="0" max="100" step="1" value="65"></div>
           </div>
-          <div class="grid2" style="margin-top:12px"><button type="button" class="secondary" id="vividReset">Сбросить Vivid 8K</button><button type="button" class="secondary" id="vividNeutral">Нейтральные цвета</button></div>
-          <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть в миниатюре не запускается. Шум и артефакты убираются на исходном разрешении до апскейла. Защита деталей уменьшает пространственное сглаживание; это не нейросеть. Миниатюра показывает пространственную очистку, межкадровая работает только при рендере. Для отключения всех новых эффектов поставь шум, цветной шум и артефакты в 0%.</p>
-        </div>
-        <div style="margin-top:14px;padding:14px;border:1px solid #6d4730;border-radius:12px">
+          <h3 style="margin-top:14px">Cinematic · объём и контуры</h3>
+          <label class="toggle"><input id="cinematicEnabled" type="checkbox"> Включить киношный тон и усиленную детализацию</label>
+          <div class="grid2" style="margin-top:10px">
+            <div><label for="cinemaHdr">HDR-эффект <strong id="cinemaHdrVal">70%</strong></label><input id="cinemaHdr" type="range" min="0" max="100" step="1" value="70"></div>
+            <div><label for="cinemaExposure">Адаптивное осветление <strong id="cinemaExposureVal">35%</strong></label><input id="cinemaExposure" type="range" min="0" max="100" step="1" value="35"></div>
+            <div><label for="cinemaWarmth">Теплота кожи <strong id="cinemaWarmthVal">65%</strong></label><input id="cinemaWarmth" type="range" min="0" max="100" step="1" value="65"></div>
+            <div><label for="cinemaCool">Холодные тени <strong id="cinemaCoolVal">30%</strong></label><input id="cinemaCool" type="range" min="0" max="100" step="1" value="30"></div>
+          </div>
+          <button type="button" class="secondary" id="vividNeutral" style="margin-top:12px">Нейтральные цвета</button>
+          <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть запускается только отдельной кнопкой AI-теста. Шум и артефакты убираются на исходном разрешении до апскейла. Защита деталей уменьшает пространственное сглаживание; это не нейросеть. Миниатюра показывает пространственную очистку, межкадровая работает только при рендере. Для отключения всех новых эффектов поставь шум, цветной шум и артефакты в 0%.</p>
+          <div style="margin-top:14px;padding:14px;border:1px solid #6d4730;border-radius:12px">
           <h3>Face Beauty · гладкая кожа лица</h3>
           <label class="toggle"><input id="faceBeautyEnabled" type="checkbox"> Включить ретушь лиц</label>
           <div class="grid2" style="margin-top:12px">
@@ -643,6 +652,7 @@
             <div><label for="faceTone">Выравнивание тона <strong id="faceToneVal">60%</strong></label><input id="faceTone" type="range" min="0" max="100" step="1" value="60"></div>
           </div>
           <p class="hint">100% — сильное сглаживание текстуры кожи с защитой глаз, носа, губ и контура лица. Ретушь не должна превращать черты лица в размытую маску. Обрабатываются обнаруженные лица, а не весь кадр. Работает независимо от Vivid и Video2X; добавляет отдельный локальный этап рендера.</p>
+          </div>
         </div>
       </section>
       <section class="card studio-actions" aria-label="Рендер и очередь" id="renderStudio">
@@ -692,21 +702,8 @@
         <div class="preview-tools"><button id="editPreviewBtn" type="button">Редактируемый кадр</button><button id="showResultBtn" class="secondary" type="button" disabled>Готовый MP4</button></div>
         <div id="previewFontState" role="status">Шрифт: по шаблону · пример оформления</div>
         <div id="previewFrameMeta" class="hint">Кадр ещё не загружен</div>
-        <div class="full-preset-box" style="margin-top:10px">
-          <h3>Cinematic HDR Look 2.0</h3>
-          <label class="toggle"><input id="cinematicPreview" type="checkbox"> Примерить стиль на миниатюре</label>
-          <label class="toggle"><input id="cinematicExport" type="checkbox"> Применить стиль к готовому MP4</label>
-          <div class="grid2" style="margin-top:10px">
-            <div><label for="cinemaHdr">HDR-эффект <strong id="cinemaHdrVal">80%</strong></label><input id="cinemaHdr" type="range" min="0" max="100" step="1" value="80"></div>
-            <div><label for="cinemaExposure">Осветление сцен <strong id="cinemaExposureVal">75%</strong></label><input id="cinemaExposure" type="range" min="0" max="100" step="1" value="75"></div>
-            <div><label for="cinemaClarity">Микроконтраст <strong id="cinemaClarityVal">80%</strong></label><input id="cinemaClarity" type="range" min="0" max="100" step="1" value="80"></div>
-            <div><label for="cinemaSharpness">Резкость <strong id="cinemaSharpnessVal">85%</strong></label><input id="cinemaSharpness" type="range" min="0" max="100" step="1" value="85"></div>
-            <div><label for="cinemaSkin">Гладкость кожи <strong id="cinemaSkinVal">100%</strong></label><input id="cinemaSkin" type="range" min="0" max="100" step="1" value="100"></div>
-            <div><label for="cinemaWarmth">Теплота кожи <strong id="cinemaWarmthVal">65%</strong></label><input id="cinemaWarmth" type="range" min="0" max="100" step="1" value="65"></div>
-            <div><label for="cinemaCool">Холодные тени <strong id="cinemaCoolVal">70%</strong></label><input id="cinemaCool" type="range" min="0" max="100" step="1" value="70"></div>
-          </div>
-          <p class="hint">Адаптивное осветление, раздельный тон кожи и теней, резкость и ретушь. Это SDR-стиль, не настоящий HDR и не нейросетевой апскейл. Video2X выбирается отдельно. Исходник и старые шаблоны не меняются.</p>
-        </div>
+        <div class="preview-tools"><button id="aiStillTest" type="button" class="secondary">AI-детализация · тест кадра</button></div>
+        <p class="hint">Обычная миниатюра быстрая; AI-тест одного кадра через Real-ESRGAN NCNN Vulkan запускается только по кнопке. Нужен установленный AI Detail Restore. Для видео используется отдельный Video2X.</p>
         <div class="full-preset-box">
           <h3>Мои шаблоны оформления</h3>
           <p class="hint">Весь внешний вид и параметры экспорта одним пресетом. Исходник и таймкоды не меняются.</p>
@@ -1011,13 +1008,14 @@ function refreshVivid(){
 }
 function resetVivid(neutral=false){
   $('vividEnabled').checked=true;
+  $('cinematicEnabled').checked=false;
   for(const [id,spec] of Object.entries(vividControls)){
     $(id).value=neutral?(['vividGamma','vividContrast','vividSaturation'].includes(id)?100:0):spec[3];
   }
   refreshVivid();
 }
 function updateVividPreview(){
-  refreshVivid();
+  refreshVivid();refreshCinematic();
   showProcessed=true;
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');
@@ -1056,39 +1054,38 @@ function baseImageSettings(){
     smart_colors:false,ai_detail_restore:false,ai_detail_preview:false
   };
 }
-const cinemaControls={hdr:'Hdr',exposure:'Exposure',clarity:'Clarity',sharpness:'Sharpness',warmth:'Warmth',cool:'Cool'};
-function cinematicSettings(current){
-  return {...current,cinematic_enabled:true,
-    cinematic_values:Object.fromEntries(Object.entries(cinemaControls).map(([key,id])=>[key,Number($('cinema'+id).value)])),
-    face_beauty:Number($('cinemaSkin').value)>0,beauty_skin:Number($('cinemaSkin').value),
-    beauty_tone:Number($('faceTone').value)
-  };
-}
+const cinemaControls={hdr:'Hdr',exposure:'Exposure',warmth:'Warmth',cool:'Cool'};
+const cinemaDefaults={Hdr:70,Exposure:35,Warmth:65,Cool:30};
 function imageSettings(){
   const current=baseImageSettings();
-  return $('cinematicExport').checked?cinematicSettings(current):current;
+  return {...current,cinematic_enabled:current.vivid_enabled&&$('cinematicEnabled').checked,
+    cinematic_values:Object.fromEntries(Object.entries(cinemaControls).map(([key,id])=>[key,Number($('cinema'+id).value)]))
+  };
 }
-function previewImageSettings(){
-  const current=baseImageSettings();
-  return ($('cinematicPreview').checked||$('cinematicExport').checked)?cinematicSettings(current):current;
-}
+function previewImageSettings(){return imageSettings();}
 function refreshCinematic(){
-  for(const id of [...Object.values(cinemaControls),'Skin']){
+  const enabled=$('vividEnabled').checked;
+  $('cinematicEnabled').disabled=!enabled;
+  for(const id of Object.values(cinemaControls)){
+    $('cinema'+id).disabled=!enabled||!$('cinematicEnabled').checked;
     $('cinema'+id+'Val').textContent=$('cinema'+id).value+'%';
   }
 }
-function refreshCinematicPreview(){
-  refreshCinematic();
-  showColorVersion(true);
-  if(uploadedId)scheduleFilmPreview();
-  else status('previewStatus','Импортируй видео, чтобы примерить стиль Cinematic Look.');
+$('cinematicEnabled').onchange=updateVividPreview;
+for(const id of Object.values(cinemaControls)){
+  $('cinema'+id).oninput=()=>{refreshCinematic();scheduleFilmPreview();};
+  $('cinema'+id).onchange=updateVividPreview;
 }
-$('cinematicPreview').onchange=refreshCinematicPreview;
-$('cinematicExport').onchange=refreshCinematicPreview;
-for(const id of [...Object.values(cinemaControls),'Skin']){
-  $('cinema'+id).oninput=()=>{refreshCinematic();if($('cinematicPreview').checked||$('cinematicExport').checked)scheduleFilmPreview();};
-  $('cinema'+id).onchange=()=>{if($('cinematicPreview').checked||$('cinematicExport').checked)refreshCinematicPreview();};
-}
+$('cinemaPreset').onclick=()=>{
+  const values={vividBrightness:1,vividContrast:125,vividSaturation:120,vividGamma:102,
+    vividSkin:5,vividShadows:0,vividHighlights:12,vividTemperature:0,vividTint:0,
+    vividClarity:80,vividSharp:85,vividDenoise:12,vividChromaNoise:20,vividDeblock:20,vividProtect:85};
+  $('vividEnabled').checked=true;$('cinematicEnabled').checked=true;
+  for(const [id,value] of Object.entries(values))$(id).value=String(value);
+  for(const [id,value] of Object.entries(cinemaDefaults))$('cinema'+id).value=String(value);
+  $('faceBeautyEnabled').checked=true;$('faceSmooth').value='35';$('faceTone').value='25';
+  refreshFaceBeauty();updateVividPreview();
+};
 refreshCinematic();
 function refreshVideo2x(){
   const enabled=$('video2xEnabled').checked;
@@ -1344,7 +1341,8 @@ function scheduleFilmPreview(){
   if(previewTimer)clearTimeout(previewTimer);
   previewTimer=setTimeout(loadFilmPreview,750);
 }
-async function loadFilmPreview(){
+async function loadFilmPreview(neural=false){
+  neural=neural===true;
   if(!uploadedId){
     status('previewStatus','Сначала импортируй MP4/MKV через папку загрузок или загрузку файла. Для прямой ссылки на сайт миниатюра появится после получения исходника.');
     $('emptyPreview').hidden=false;
@@ -1372,10 +1370,12 @@ async function loadFilmPreview(){
     face_tracking:$('face').checked,face_focus:$('faceFocus').value,
     ...previewImageSettings()
   };
+  if(neural)Object.assign(payload,{video2x_only:false,video2x_upscale:"off",ai_detail_preview:true,ai_detail_strength:100,ai_detail_tile:64});
   const cinematicRequested=payload.cinematic_enabled===true;
   previewWorking=true;
+  $('aiStillTest').disabled=true;
   $('previewBtn').disabled=true;
-  status('previewStatus','Подготавливаю кадрирование и оформление...');
+  status('previewStatus',neural?'Real-ESRGAN: тест детализации одного кадра…':'Подготавливаю кадрирование и оформление...');
   try{
     const response=await fetch('/api/film/preview',{
       method:'POST',headers:{'Content-Type':'application/json'},
@@ -1399,7 +1399,7 @@ async function loadFilmPreview(){
     previewOriginal=result.before_image_data||source;
     display.src=showProcessed?previewGraded:previewOriginal;
     if(result.width&&result.height){stillDimensions=[result.width,result.height];setPreviewGeometry(...stillDimensions);}
-    $('previewFrameMeta').textContent='Кадр: '+result.width+'×'+result.height+' · '+Number(result.at).toFixed(2)+' с'+(cinematicRequested?' · Cinematic Look (тест)':'');
+    $('previewFrameMeta').textContent='Кадр: '+result.width+'×'+result.height+' · '+Number(result.at).toFixed(2)+' с'+(cinematicRequested?' · Cinematic Detail':'')+(neural?' · AI-тест':'');
     display.hidden=false;
     $('resultVideo').pause();
     $('resultVideo').hidden=true;
@@ -1418,8 +1418,8 @@ async function loadFilmPreview(){
         : 'Обрезка по центру. ')+
       (payload.blur_background?'Полосы: '+(result.letterbox_top||0)+' / '+(result.letterbox_bottom||0)+' px. ':'')+
       (result.grade_adaptation?result.grade_adaptation+'. ':'')+
-      (cinematicRequested?'Cinematic HDR Look 2.0: стиль применён к кадру. ':(payload.vivid_enabled?'Vivid: цветокоррекция применена. ':'Цветокоррекция выключена. '))+
-      'Миниатюра без AI-улучшения Video2X. '+
+      (cinematicRequested?'Cinematic Detail: стиль применён к кадру. ':(payload.vivid_enabled?'Vivid: цветокоррекция применена. ':'Цветокоррекция выключена. '))+
+      (neural?'AI-детализация Real-ESRGAN применена к кадру. ':'Миниатюра без AI-улучшения. ')+
       'Субтитры на JPG — пример оформления.');
   }catch(err){
     status('previewStatus','Ошибка миниатюры: '+err.message);
@@ -1430,6 +1430,7 @@ async function loadFilmPreview(){
   }finally{
     previewWorking=false;
     $('previewBtn').disabled=false;
+    $('aiStillTest').disabled=false;
     if(previewQueued){previewQueued=false;scheduleFilmPreview()}
   }
 }
@@ -1446,7 +1447,8 @@ function showColorVersion(processed){
 }
 $('beforeColorBtn').onclick=()=>showColorVersion(false);
 $('afterColorBtn').onclick=()=>showColorVersion(true);
-$('previewBtn').onclick=loadFilmPreview;
+$('previewBtn').onclick=()=>loadFilmPreview();
+$('aiStillTest').onclick=()=>{if(previewTimer)clearTimeout(previewTimer);showColorVersion(true);loadFilmPreview(true);};
 const previewSlider=$('previewPosition');
 previewSlider.oninput=()=>{
   $('previewPositionLabel').textContent=previewSlider.value+'%';
@@ -2025,7 +2027,7 @@ const fullPresetFields=[
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionCensor','captionSize',
   'captionCase','captionPosition','captionOffset',
-  'previewPosition','video2xEnabled','video2xModel','vividEnabled','faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
+  'previewPosition','video2xEnabled','video2xModel','vividEnabled','cinematicEnabled',...Object.values(cinemaControls).map(id=>'cinema'+id),'faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
 ];
 function readFullPresets(){
   try{
@@ -2062,6 +2064,7 @@ function restoreFullPreset(settings){
   // a saved AI choice must never enable a costly model automatically.
   $('video2xEnabled').checked=['realesrgan-plus','realesr-animevideov3'].includes(settings.controls.video2xModel);
   resetVivid();$('vividEnabled').checked=false;
+  for(const [id,value] of Object.entries(cinemaDefaults))$('cinema'+id).value=String(value);
   $('faceBeautyEnabled').checked=false;$('faceSmooth').value='100';$('faceTone').value='60';
   $('captionCensor').checked=true;
   $('exportBitrate').value='high';
@@ -2084,7 +2087,7 @@ function restoreFullPreset(settings){
   $('previewPositionLabel').textContent=$('previewPosition').value+'%';
   const offset=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(offset>0?'+':'')+offset.toFixed(2)+' с';
-  refreshVideo2x();refreshVivid();refreshFaceBeauty();refreshFontList();
+  refreshVideo2x();refreshVivid();refreshCinematic();refreshFaceBeauty();refreshFontList();
   showProcessed=true;
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');
