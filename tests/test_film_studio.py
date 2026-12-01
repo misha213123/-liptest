@@ -1420,6 +1420,32 @@ class FilmHighlightDiscoveryTests(unittest.TestCase):
             self.assertEqual(request.call_count, 1)
             sleep.assert_not_called()
 
+    def test_transient_server_retry_and_permanent_failure(self):
+        from unittest.mock import Mock, patch
+        from film_highlights import _request_with_rate_retry
+        class ApiError(Exception):
+            def __init__(self, status):
+                self.status_code = status
+        for code in (500, 502, 503, 504):
+            request = Mock(side_effect=[ApiError(code), "ok"])
+            with patch("film_highlights.time.sleep") as sleep:
+                self.assertEqual(_request_with_rate_retry(request,"speech"),"ok")
+                self.assertEqual(request.call_count,2)
+                sleep.assert_called_once_with(5)
+        request=Mock(side_effect=ApiError(500))
+        with patch("film_highlights.time.sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError,"HTTP 500"):
+                _request_with_rate_retry(request,"speech")
+            self.assertEqual(request.call_count,3)
+            self.assertEqual(sleep.call_count,2)
+        for code in (400,401,403,413):
+            request=Mock(side_effect=ApiError(code))
+            with patch("film_highlights.time.sleep") as sleep:
+                with self.assertRaises(RuntimeError):
+                    _request_with_rate_retry(request,"speech")
+                self.assertEqual(request.call_count,1)
+                sleep.assert_not_called()
+
     def test_highlight_settings_are_bounded(self):
         from film_highlights import validate_settings
         self.assertEqual(validate_settings({})["count"], 6)
