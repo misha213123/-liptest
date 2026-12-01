@@ -1075,6 +1075,7 @@ def render(job: dict) -> dict:
             if turbo and multiplier == 1:
                 print("[motion] Direct CPU interpolation to exact delivery FPS; skipping nonmatching RIFE rate.",flush=True)
             if multiplier > 1:
+                gpu_stage_started = False
                 try:
                     exe = require_video2x("off", multiplier)
                     video2x_select_device(exe, video2x_resources_root(exe))
@@ -1085,6 +1086,7 @@ def render(job: dict) -> dict:
                     gpu_prep[gpu_prep.index("-vf") + 1] = ",".join(vf[:split] + ["format=yuv420p"])
                     gpu_prep[-1] = str(gpu_input)
                     ui_phase("motion_prepare", "Подготовка кадров для RIFE", "CPU")
+                    gpu_stage_started = True
                     encode_resilient(gpu_prep, duration, progress_start=62, progress_span=4,
                                      stage="Подготовка кадров для RIFE")
                     ui_phase("motion", "Интерполяция движения RIFE", "GPU · Vulkan")
@@ -1102,7 +1104,8 @@ def render(job: dict) -> dict:
                     gpu_success = True
                     print("[motion] GPU RIFE completed; normalize to requested FPS before captions.", flush=True)
                 except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
-                    ui_event("phase_error", message=str(exc)[-500:])
+                    if gpu_stage_started:
+                        ui_event("phase_error", message=str(exc)[-500:])
                     print("[motion] GPU RIFE unavailable; retry real CPU interpolation: " + str(exc)[-500:], flush=True)
             if not gpu_success:
                 ui_phase("motion", "Интерполяция движения", "CPU")
