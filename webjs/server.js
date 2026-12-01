@@ -182,6 +182,60 @@ let STREAMER_RENDER_JOB = null;
 let FILM_RENDER_JOB = null;
 let FILM_PRO_COLOR_BUSY = false;
 let FILM_HIGHLIGHTS_JOB = null;
+
+// Plans are persisted by source identity, independently of browser storage.
+// Keep old analysis files intact and recover pre-upgrade results when possible.
+const filmPlanDir=()=>path.join(ROOT,'output','film_saved_plans');
+function filmPlanSource(payload){
+  const input_id=String(payload.input_id||'');
+  if(input_id){
+    if(!/^[a-f0-9]{24}\.(mp4|mkv|mov|webm|m4v)$/.test(input_id))return null;
+    return {input_id,url:'',season:'',episode:'',voice:''};
+  }
+  const url=String(payload.url||'');
+  if(!url||url.length>2048)return null;
+  try{const u=new URL(url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;}catch{return null;}
+  return {input_id:'',url,season:String(payload.season||'').slice(0,100),episode:String(payload.episode||'').slice(0,100),voice:String(payload.voice||'').slice(0,100)};
+}
+function filmPlanPath(source){
+  return path.join(filmPlanDir(),crypto.createHash('sha256').update(JSON.stringify(source)).digest('hex')+'.json');
+}
+function readPlanFile(file){
+  try{if(fs.statSync(file).size>4*1024*1024)return null;return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}
+}
+function saveFilmPlan(payload,result){
+  const source=filmPlanSource(payload);
+  if(!source||!result?.ok||!Array.isArray(result.highlights)||!result.highlights.length)return;
+  const settings={count:payload.count,min_duration:payload.min_duration,max_duration:payload.max_duration,language:payload.language,story_mode:payload.story_mode,story_ending:payload.story_ending,story_topic:payload.story_topic,scene_cuts:payload.scene_cuts};
+  const item={source,label:String(payload.source_label||'').slice(0,200),saved_at:Date.now(),settings,result};
+  const dir=filmPlanDir();fs.mkdirSync(dir,{recursive:true});
+  const file=filmPlanPath(source),tmp=file+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
+  try{fs.writeFileSync(tmp,JSON.stringify(item),'utf8');fs.renameSync(tmp,file);}finally{try{fs.unlinkSync(tmp)}catch{}}
+}
+function filmPlanLibrary(){
+  const plans=new Map();
+  try{
+    for(const entry of fs.readdirSync(filmPlanDir()).filter(x=>/^[a-f0-9]{64}\.json$/.test(x))){
+      const p=readPlanFile(path.join(filmPlanDir(),entry)),source=p&&filmPlanSource(p.source||{});
+      if(!source||!p.result?.ok||!Array.isArray(p.result.highlights))continue;
+      plans.set(JSON.stringify(source),p);
+    }
+  }catch{}
+  // Legacy outputs contain input_id but not complete catalog source identity.
+  try{
+    const files=fs.readdirSync(path.join(ROOT,'output')).filter(x=>/^\.film_highlights_\d+\.json$/.test(x))
+      .sort((a,b)=>Number(b.match(/\d+/)[0])-Number(a.match(/\d+/)[0])).slice(0,500);
+    for(const name of files){
+      const result=readPlanFile(path.join(ROOT,'output',name));
+      if(!result?.ok||!result.input_id||!Array.isArray(result.highlights)||!result.highlights.length)continue;
+      const source=filmPlanSource({input_id:result.input_id});
+      if(!source||plans.has(JSON.stringify(source)))continue;
+      plans.set(JSON.stringify(source),{source,label:'',saved_at:Number(name.match(/\d+/)[0]),settings:null,result});
+    }
+  }catch{}
+  return [...plans.values()].filter(p=>!p.source.input_id||fs.existsSync(path.join(ROOT,'output','film_inputs',p.source.input_id)));
+}
+
 let FILM_PREVIEW_BUSY = false;
 let FILM_DETAIL_INSTALLING = false;
 
@@ -1861,6 +1915,16 @@ except Exception as e:
 
     // Film Studio AI highlights: explicit user action; audio is sent to OpenAI
     // only after the user clicks Analyze. Separate from the normal clip render.
+    if (p === '/api/film/plans' && req.method === 'GET') {
+      if(!isLocalRequest(req))return json(res,403,{error:'Local only.'});
+      const items=filmPlanLibrary().sort((a,b)=>b.saved_at-a.saved_at);
+      if(u.searchParams.has('source')){
+        let source;try{source=filmPlanSource(JSON.parse(u.searchParams.get('source')))}catch{}
+        if(!source)return json(res,400,{error:'Неверный исходник.'});
+        return json(res,200,{ok:true,plan:items.find(x=>JSON.stringify(x.source)===JSON.stringify(source))||null});
+      }
+      return json(res,200,{ok:true,items:items.filter(x=>x.source.input_id).map(x=>({source:x.source,label:x.label,saved_at:x.saved_at,count:x.result.highlights.length}))});
+    }
     if (p === '/api/film/highlights/analyze' && req.method === 'POST') {
       if (!isLocalRequest(req)) return json(res, 403, { error: 'Анализ доступен только на этом компьютере.' });
       const origin = String(req.headers.origin || '');
@@ -1901,7 +1965,7 @@ except Exception as e:
         const resultFile = path.join(ROOT, 'output', '.film_highlights_' + stamp + '.json');
         const jobFile = path.join(ROOT, 'output', '.film_highlights_job_' + stamp + '.json');
         // Never copy OPENAI_API_KEY into this job file.
-        fs.writeFileSync(jobFile, JSON.stringify({
+        const analysisPayload={
           input_id: String(payload.input_id || ''),
           url: String(payload.url || ''),
           season: String(payload.season || ''),
@@ -1914,7 +1978,9 @@ except Exception as e:
           story_topic:String(payload.story_topic||'').slice(0,160),
           scene_cuts:payload.scene_cuts===true,
           language: ['ru','en','auto'].includes(payload.language) ? payload.language : 'ru',
-        }), 'utf8');
+          source_label:String(payload.source_label||'').slice(0,200),
+        };
+        fs.writeFileSync(jobFile,JSON.stringify(analysisPayload),'utf8');
         const log = fs.createWriteStream(logPath, { flags: 'a' });
         const proc = spawn(PY, [path.join(__dirname, 'film_highlights.py'), jobFile, resultFile], {
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
@@ -1933,6 +1999,10 @@ except Exception as e:
         proc.on('close', code => {
           job.code = code;
           job.finishedAt = Date.now();
+          if(code===0&&!job.cancelled){
+            try{saveFilmPlan(analysisPayload,readPlanFile(resultFile));}
+            catch(err){console.warn('[film plans] '+err.message);}
+          }
           log.end();
           try { fs.unlinkSync(jobFile); } catch {}
         });

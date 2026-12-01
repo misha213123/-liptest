@@ -751,7 +751,7 @@ def optical_motion_filter(source_fps: float, requested_fps: float, enabled: bool
         raise ValueError("Optical interpolation only supports 30 or 60 FPS.")
     if turbo:
         return (f"minterpolate=fps={int(requested_fps)}:mi_mode=mci:"
-                "mc_mode=obmc:me_mode=bilat:me=epzs:vsbmc=0:scd=fdiff:scd_threshold=10")
+                "mc_mode=obmc:me_mode=bilat:me=epzs:search_param=8:vsbmc=0:scd=fdiff:scd_threshold=10")
     return (
         f"minterpolate=fps={int(requested_fps)}:mi_mode=mci:"
         "mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=fdiff:scd_threshold=10"
@@ -830,7 +830,9 @@ def render(job: dict) -> dict:
     size = int(job.get("size") or 1080)
     if size not in (1080, 1440, 2160):
         raise ValueError("Допустимые размеры: 1080, 1440, 2160.")
-    turbo = str(job.get("render_speed") or "turbo") != "quality"
+    speed_mode = str(job.get("render_speed") or "turbo")
+    fast = speed_mode == "fast" and not ai_enabled and not detail_requested
+    turbo = speed_mode != "quality"
     fps_choice = str(job.get("fps") or "source")
     if fps_choice not in ("source", "30", "60"):
         raise ValueError("Неверная частота кадров.")
@@ -873,6 +875,12 @@ def render(job: dict) -> dict:
             flush=True,
         )
 
+    # The blur canvas fits the foreground again. Scale straight to its final
+    # size instead of upscaling beyond that size then shrinking it.
+    if blur_enabled and not ai_enabled and not detail_requested:
+        render_w,render_h=fit_frame(target_w,target_h,canvas_w,canvas_h)
+    if fast:
+        print("[render] Maximum speed: no synthetic motion frames; requested FPS via frame repetition.",flush=True)
     job_id = str(job.get("id") or uuid.uuid4().hex[:12])
     out = RENDER_DIR / job_id
     out.mkdir(parents=True, exist_ok=True)
@@ -903,6 +911,7 @@ def render(job: dict) -> dict:
     optical = (
         not (rife_multiplier > 1)
         and bool(job.get("optical_flow", False))
+        and not fast
         and fps_choice != "source"
         and fps > metadata["fps"] + 0.5
     )
@@ -939,7 +948,8 @@ def render(job: dict) -> dict:
     # Keep Video2X's input ungraded; color is added once after AI.
     if not ai_enabled:
         vf.extend(vivid_filters(job))
-    if fps_choice != "source" and rife_multiplier == 1 and not optical and not detail_requested and not video2x_native:
+    fps_convert = fps_choice != "source" and rife_multiplier == 1 and not optical and not detail_requested and not video2x_native
+    if fps_convert and not fast:
         vf.append(f"fps={int(fps)}")
     caption_count = 0
     if bool(job.get("captions", True)):
@@ -963,6 +973,10 @@ def render(job: dict) -> dict:
     compose_inline = blur_enabled and not ai_enabled and not detail_requested
     if compose_inline and (render_w, render_h) != (canvas_w, canvas_h):
         vf.append(blur_canvas_filter(render_w, render_h, canvas_w, canvas_h, job.get("blur_strength", 35)))
+    # In fast mode denoise, LUT, scaling and blur run at source FPS; only
+    # the final rate conversion and captions run at the delivery FPS.
+    if fps_convert and fast:
+        vf.append(f"fps={int(fps)}")
     if caption_count and not detail_requested and not ai_enabled and (not blur_enabled or compose_inline):
         vf.append(_ass_filter(ass))
     vf.append("format=yuv420p")
