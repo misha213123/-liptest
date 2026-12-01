@@ -509,7 +509,7 @@ function applyFilmTelemetry(state,e,ms){
   const current=state.phases[state.phases.length-1];
   if(e.kind==='phase'){
     if(typeof e.key!=='string'||typeof e.title!=='string'||state.phases.length>=40)return;
-    if(current)current.end_ms=ms;
+    if(current&&current.end_ms==null)current.end_ms=ms;
     state.phases.push({key:e.key,title:e.title.slice(0,160),device:String(e.device||'').slice(0,100),start_ms:ms,end_ms:null,attempts:0});
     state.metrics=null;
   }else if(e.kind==='config'){
@@ -517,7 +517,9 @@ function applyFilmTelemetry(state,e,ms){
   }else if(e.kind==='attempt'&&current){
     current.device=String(e.device||'').slice(0,100);current.attempts++;
     state.metrics=null;
-  }else if(e.kind==='metrics'&&current){
+  }else if(e.kind==='phase_error'&&current){
+    current.failed=true;current.error=String(e.message||'').slice(0,500);current.end_ms=ms;state.metrics=null;
+  }else if(e.kind==='metrics'&&current&&!current.failed){
     if(![e.done,e.total,e.elapsed].every(Number.isFinite)||e.total<=0||e.done<0||e.elapsed<0||!['seconds','frames'].includes(e.unit))return;
     state.metrics={done:Math.min(e.done,e.total),total:e.total,elapsed:e.elapsed,unit:e.unit,
       fps:Number.isFinite(e.fps)&&e.fps>=0?e.fps:null,received_ms:ms};
