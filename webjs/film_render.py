@@ -15,6 +15,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import uuid
@@ -32,6 +33,8 @@ from film_video2x import (
     only_settings as video2x_only_settings,
     require_binary as require_video2x,
     run_steps as run_video2x,
+    resources_root as video2x_resources_root,
+    select_vulkan_device as video2x_select_device,
     upscale_factor as video2x_upscale_factor,
     intermediate_dimensions as video2x_intermediate_dimensions,
 )
@@ -772,6 +775,18 @@ def optical_motion_filter(source_fps: float, requested_fps: float, enabled: bool
     )
 
 
+def turbo_rife_multiplier(source_fps: float, requested_fps: float) -> int:
+    """Choose a supported RIFE rate high enough for delivery."""
+    if not math.isfinite(source_fps) or not math.isfinite(requested_fps):
+        return 1
+    if source_fps <= 0 or requested_fps <= source_fps + 0.5:
+        return 1
+    for multiplier in (2, 4):
+        if source_fps * multiplier >= requested_fps - 0.5:
+            return multiplier
+    return 1
+
+
 def ai_detail_finish_filters(source_fps: float, requested_fps: float | None,
                              optical: bool, subtitles: Path | None = None) -> list[str]:
     """The order is essential: motion interpolation BEFORE caption burn-in.
@@ -1037,6 +1052,7 @@ def render(job: dict) -> dict:
         "-movflags", "+faststart", str(prepared),
     ]
     motion_temp = out / "motion_native.mkv"
+    motion_gpu_dir = None
     try:
         if optical and not ai_enabled and not detail_requested:
             # Keep expensive native motion estimation separate from scaling,
@@ -1052,31 +1068,71 @@ def render(job: dict) -> dict:
                 "-c:v", "ffv1", "-level", "3", "-slices", "4",
                 "-threads:v", "4" if turbo else "2", str(motion_temp),
             ]
-            ui_phase("motion","Интерполяция движения","CPU")
             motion_started=time.monotonic()
-            progress(f"Этап 1/2: плавность {int(fps)} FPS на исходном разрешении", 62)
-            try:
-                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17, stage="Этап 1/2: интерполяция движения")
-            except RuntimeError as exc:
-                if not is_access_violation(exc):
-                    raise
-                print("[motion] Native crash; retrying with simpler motion compensation (still real interpolation).", flush=True)
-                first_filters[-2] = (
-                    f"minterpolate=fps={int(fps)}:mi_mode=mci:mc_mode=obmc:"
-                    "me_mode=bilat:vsbmc=0:scd=fdiff:scd_threshold=10"
-                )
-                first_cmd[first_cmd.index("-vf") + 1] = ",".join(first_filters)
-                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17, stage="Этап 1/2: интерполяция движения")
+            motion_result = motion_temp
+            gpu_success = False
+            multiplier = turbo_rife_multiplier(metadata["fps"], fps) if turbo else 1
+            if multiplier > 1:
+                try:
+                    exe = require_video2x("off", multiplier)
+                    video2x_select_device(exe, video2x_resources_root(exe))
+                    motion_gpu_dir = tempfile.TemporaryDirectory(prefix="motion_rife_", dir=out)
+                    gpu_folder = Path(motion_gpu_dir.name)
+                    gpu_input = gpu_folder / "native.mkv"
+                    gpu_prep = list(first_cmd)
+                    gpu_prep[gpu_prep.index("-vf") + 1] = ",".join(vf[:split] + ["format=yuv420p"])
+                    gpu_prep[-1] = str(gpu_input)
+                    ui_phase("motion_prepare", "Подготовка кадров для RIFE", "CPU")
+                    encode_resilient(gpu_prep, duration, progress_start=62, progress_span=4,
+                                     stage="Подготовка кадров для RIFE")
+                    ui_phase("motion", "Интерполяция движения RIFE", "GPU · Vulkan")
+                    candidate = run_video2x(
+                        gpu_input, gpu_folder, "off", multiplier, cw, ch,
+                        report=lambda message, pct: progress(message, min(78, max(66, int(pct)))),
+                        ffprobe=FFPROBE,
+                    )
+                    info = probe(candidate)
+                    if ((info["width"], info["height"]) != (cw, ch)
+                            or info["fps"] < fps - 0.5
+                            or abs(info["duration"] - duration) > max(0.5, 4 / metadata["fps"])):
+                        raise RuntimeError("RIFE вернул неверное разрешение, FPS или длительность.")
+                    motion_result = candidate
+                    gpu_success = True
+                    print("[motion] GPU RIFE completed; normalize to requested FPS before captions.", flush=True)
+                except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                    print("[motion] GPU RIFE unavailable; retry real CPU interpolation: " + str(exc)[-500:], flush=True)
+            if not gpu_success:
+                ui_phase("motion", "Интерполяция движения", "CPU")
+                progress(f"Этап 1/2: плавность {int(fps)} FPS на исходном разрешении", 62)
+                # The bundled compatible build avoids repeating the known
+                # Windows FFmpeg 9.0 native motion crash when available.
+                alternate = OUT / "film_tools" / "ffmpeg-8.0.1" / "ffmpeg.exe"
+                if os.name == "nt" and alternate.is_file():
+                    first_cmd[0] = str(alternate)
+                try:
+                    encode_resilient(first_cmd, duration, progress_start=62, progress_span=17, stage="Этап 1/2: интерполяция движения")
+                except RuntimeError as exc:
+                    if not is_access_violation(exc):
+                        raise
+                    print("[motion] Native crash; retrying with simpler motion compensation (still real interpolation).", flush=True)
+                    first_filters[-2] = (
+                        f"minterpolate=fps={int(fps)}:mi_mode=mci:mc_mode=obmc:"
+                        "me_mode=bilat:vsbmc=0:scd=fdiff:scd_threshold=10"
+                    )
+                    first_cmd[first_cmd.index("-vf") + 1] = ",".join(first_filters)
+                    encode_resilient(first_cmd, duration, progress_start=62, progress_span=17, stage="Этап 1/2: интерполяция движения")
             print(f"[timing] Native motion interpolation: {time.monotonic()-motion_started:.1f} s",flush=True)
             ui_phase("export","Цвет, субтитры и кодирование MP4")
             final_started=time.monotonic()
             progress("Этап 2/2: апскейл, цвет и субтитры", 79)
             final_filters = vf[split+1:]
+            if gpu_success:
+                final_filters = ["tpad=stop_mode=clone:stop_duration=0.25", f"fps={int(fps)}"] + final_filters
             cmd = [
                 FFMPEG, "-hide_banner", "-y", "-nostdin",
                 "-filter_threads", "4" if turbo else "1",
                 "-filter_complex_threads", "4" if turbo else "1",
-                "-i", str(motion_temp), "-ss", str(start), "-i", str(source),
+                "-i", str(motion_result), "-ss", str(start), "-i", str(source),
                 "-t", str(duration), "-map", "0:v:0", "-map", "1:a:0?",
                 "-vf", ",".join(final_filters),
                 "-c:v", "libx264", "-preset", "medium", "-threads:v", "6",
@@ -1098,6 +1154,8 @@ def render(job: dict) -> dict:
             print(f"[timing] FFmpeg export: {time.monotonic()-final_started:.1f} s",flush=True)
     finally:
         motion_temp.unlink(missing_ok=True)
+        if motion_gpu_dir is not None:
+            motion_gpu_dir.cleanup()
         if beauty_enabled:
             beauty_source.unlink(missing_ok=True)
     video2x_warning = ""
