@@ -43,6 +43,10 @@
     .caption-sample[data-style="boxed"]{font-size:clamp(13px,2.1vw,20px);text-shadow:none;background:rgba(0,0,0,.78);padding:7px 10px;border-radius:5px;width:auto;max-width:90%;left:50%;transform:translateX(-50%)}
     .caption-sample[data-style="karaoke"] span{color:#ffeb55}
     .caption-sample:active{cursor:grabbing}
+    .title-sample{position:absolute;z-index:7;transform:translate(-50%,-50%);width:max-content;max-width:92%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.15;text-align:center;cursor:grab;touch-action:none;user-select:none;box-sizing:border-box;pointer-events:auto}
+    .title-sample:not([hidden]):hover{outline:1px dashed #fff;outline-offset:3px}
+    .title-sample:active{cursor:grabbing}
+    .title-sample[hidden],#titleInterval[hidden]{display:none!important}
     .caption-sample:not([hidden]):hover{outline:1px dashed rgba(255,255,255,.75);outline-offset:5px}
     #preview.caption-editable{outline:2px dashed rgba(135,187,172,.45);outline-offset:3px}
     .caption-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:12px}
@@ -393,6 +397,7 @@
             <button type="button" class="secondary" data-caption-tab="templates" aria-pressed="true">Шаблоны (23)</button>
             <button type="button" class="secondary" data-caption-tab="fonts" aria-pressed="false">Шрифты (39)</button>
             <button type="button" class="secondary" data-caption-tab="settings" aria-pressed="false">Настройки</button>
+            <button type="button" class="secondary" data-caption-tab="title" aria-pressed="false">Верхний текст</button>
           </div>
           <div class="caption-current"><span id="captionCurrentStyle">Стиль: ЖИРНЫЙ ТЕКСТ</span><span id="captionCurrentFont">Шрифт: по шаблону</span></div>
         </div>
@@ -560,6 +565,72 @@
           <p class="hint">Субтитры отстают от голоса — двигай в минус; появляются раньше голоса — двигай в плюс. Время применяется к итоговому MP4.</p>
         </div>
         </div>
+        <div data-caption-pane="title" hidden>
+          <h3>Верхний текст · отдельный слой</h3>
+          <label class="toggle"><input id="titleEnabled" type="checkbox"> Показать текст на видео</label>
+          <label for="titleText">Текст (до 300 символов)</label>
+          <textarea id="titleText" rows="3" maxlength="300" placeholder="Например: Самый неожиданный момент"></textarea>
+          <div class="grid2" style="margin-top:10px">
+            <div><label for="titleStyle">Шаблон</label><select id="titleStyle"><option value="bold">ЖИРНЫЙ ТЕКСТ</option><option value="karaoke">ПО СЛОВАМ</option><option value="cinema">Киносубтитры</option><option value="minimal">Минимализм</option><option value="boxed">НА ПОДЛОЖКЕ</option><option value="gold">Золотой</option><option value="orange">Оранжевый</option><option value="mint">Мятный</option><option value="ice">Ледяной</option><option value="pink">Розовый</option><option value="red">Красный</option><option value="purple">Лавандовый</option><option value="outline">Белый контур</option><option value="news">Новости</option><option value="poster">Постер</option><option value="serif">Классика</option><option value="comic">Комикс</option><option value="pop">Pop</option><option value="karaoke_orange">Караоке · янтарь</option><option value="karaoke_mint">Караоке · мята</option><option value="karaoke_blue">Караоке · голубой</option><option value="karaoke_pink">Караоке · розовый</option><option value="karaoke_red">Караоке · красный</option></select></div>
+            <div><label for="titleFont">Шрифт</label><select id="titleFont"><option value="">По шаблону (системный)</option>
+<option value="Roboto">Roboto</option>
+<option value="Roboto Condensed">Roboto Condensed</option>
+<option value="Roboto Mono">Roboto Mono</option>
+<option value="Open Sans">Open Sans</option>
+<option value="Inter">Inter</option>
+<option value="Montserrat">Montserrat</option>
+<option value="Montserrat Alternates">Montserrat Alternates</option>
+<option value="Manrope">Manrope</option>
+<option value="Rubik">Rubik</option>
+<option value="Raleway">Raleway</option>
+<option value="Nunito">Nunito</option>
+<option value="Nunito Sans">Nunito Sans</option>
+<option value="IBM Plex Sans">IBM Plex Sans</option>
+<option value="IBM Plex Serif">IBM Plex Serif</option>
+<option value="IBM Plex Mono">IBM Plex Mono</option>
+<option value="Arimo">Arimo</option>
+<option value="Overpass">Overpass</option>
+<option value="Playfair Display">Playfair Display</option>
+<option value="Merriweather">Merriweather</option>
+<option value="Lora">Lora</option>
+<option value="Jost">Jost</option>
+<option value="Cormorant Garamond">Cormorant Garamond</option>
+<option value="Onest">Onest</option>
+<option value="Source Sans 3">Source Sans 3</option>
+<option value="Spectral">Spectral</option>
+<option value="Mulish">Mulish</option>
+<option value="Oswald">Oswald</option>
+<option value="Noto Sans">Noto Sans</option>
+<option value="Noto Serif">Noto Serif</option>
+<option value="PT Sans">PT Sans</option>
+<option value="PT Serif">PT Serif</option>
+<option value="Fira Sans">Fira Sans</option>
+<option value="Amatic SC">Amatic SC</option>
+<option value="Lobster">Lobster</option>
+<option value="Great Vibes">Great Vibes</option>
+<option value="Didact Gothic">Didact Gothic</option>
+<option value="Play">Play</option>
+<option value="Unbounded">Unbounded</option>
+<option value="Rubik Mono One">Rubik Mono One</option></select></div>
+            <div><label for="titleSize">Размер <strong id="titleSizeValue">80%</strong></label><input id="titleSize" type="range" min="30" max="180" step="5" value="80"></div>
+            <div><label for="titleCase">Регистр</label><select id="titleCase"><option value="source">По шаблону</option><option value="lower">строчные</option><option value="upper">ПРОПИСНЫЕ</option></select></div>
+            <div><label for="titleX">Горизонталь <strong id="titleXValue">50%</strong></label><input id="titleX" type="range" min="5" max="95" step="1" value="50"></div>
+            <div><label for="titleY">Вертикаль <strong id="titleYValue">15%</strong></label><input id="titleY" type="range" min="5" max="95" step="1" value="15"></div>
+          </div>
+          <label for="titleTimeMode" style="margin-top:12px">Время показа</label>
+          <select id="titleTimeMode"><option value="full">Весь ролик</option><option value="interval">Выбранный интервал</option></select>
+          <div class="grid2" id="titleInterval" hidden>
+            <div><label for="titleStart">Начало, сек</label><input id="titleStart" type="number" min="0" max="300" step="0.1" value="0"></div>
+            <div><label for="titleEnd">Конец, сек</label><input id="titleEnd" type="number" min="0.1" max="300" step="0.1" value="5"></div>
+          </div>
+          <p class="hint">Время отсчитывается от начала готового клипа, не от начала серии.</p>
+          <div class="grid2">
+            <div><label for="titleEffect">Эффект появления</label><select id="titleEffect"><option value="none">Без эффекта</option><option value="fade">Плавное появление</option><option value="pop">Увеличение</option><option value="slide_up">Снизу вверх</option><option value="slide_down">Сверху вниз</option><option value="slide_left">Справа налево</option><option value="slide_right">Слева направо</option></select></div>
+            <div><label for="titleEffectSeconds">Скорость эффекта <strong id="titleEffectSecondsValue">0.5 с</strong></label><input id="titleEffectSeconds" type="range" min="0.1" max="2" step="0.1" value="0.5"></div>
+          </div>
+          <div class="row" style="margin-top:10px"><button id="titlePlay" type="button">▶ Проверить появление</button><button id="titleReset" type="button" class="secondary">Вернуть наверх</button></div>
+          <p id="titleFontStatus" class="hint" role="status">Перетащи текст мышкой по миниатюре. Эффект проверяется на стоп-кадре; в MP4 работает по заданному времени.</p>
+        </div>
       </section>
 
       <section class="card">
@@ -721,6 +792,7 @@
           <span id="emptyPreview" class="muted" style="text-align:center;padding:20px">Импортируй серию и нажми «Показать миниатюру»</span>
           <img id="previewImage" alt="Кадр с выбранным кадрированием и цветокоррекцией" hidden>
           <div id="captionSample" class="caption-sample" data-style="bold" role="slider" aria-label="Перетащите субтитры по вертикали" aria-valuemin="10" aria-valuemax="95" tabindex="0" hidden>когда всё изменилось</div>
+          <div id="titleSample" class="title-sample" tabindex="0" aria-label="Верхний текст: перетащи мышкой или используй стрелки" hidden></div>
           <video id="resultVideo" controls playsinline hidden></video>
         </div>
         </div>
@@ -1155,6 +1227,7 @@ function showEditableFrame(){
     if(uploadedId&&!previewWorking)scheduleFilmPreview();
   }
   $('captionSample').hidden=!$('captions').checked;
+  refreshTitleDemo();
   $('editPreviewBtn').classList.remove('secondary');
   $('showResultBtn').classList.add('secondary');
 }
@@ -1273,7 +1346,107 @@ function refreshCaptionDemo(){
   }
   $('captionPositionValue').textContent=$('captionPosition').value+'%';
   $('captionSizeValue').textContent=$('captionSize').value+'%';
+  refreshTitleDemo();
 }
+let titleFontAlias='',titleFontKey='',titleFontSeq=0,titleAnimation=null;
+const titleFields=['titleEnabled','titleText','titleStyle','titleFont','titleSize','titleCase','titleX','titleY','titleTimeMode','titleStart','titleEnd','titleEffect','titleEffectSeconds'];
+function titleTheme(){return captionThemes[$('titleStyle').value]||captionThemes.bold;}
+function titleSettings(){
+  return {title_enabled:$('titleEnabled').checked,title_text:$('titleText').value,
+    title_style:$('titleStyle').value,title_font:$('titleFont').value,
+    title_size:Number($('titleSize').value),title_case:$('titleCase').value,
+    title_x:Number($('titleX').value),title_y:Number($('titleY').value),
+    title_time_mode:$('titleTimeMode').value,title_start:Number($('titleStart').value),
+    title_end:Number($('titleEnd').value),title_effect:$('titleEffect').value,
+    title_effect_seconds:Number($('titleEffectSeconds').value)};
+}
+function refreshTitleDemo(){
+  const v=titleSettings(),demo=$('titleSample'),theme=titleTheme();
+  const ready=!!v.title_font&&titleFontKey===v.title_font+'|'+(theme.bold?'700':'400')&&!!titleFontAlias;
+  const source=v.title_text.split(/\r?\n/).slice(0,6).map(line=>line.replace(/[{}\\]/g,'').trim()).join('\n');
+  demo.textContent=v.title_case==='lower'?source.toLowerCase():v.title_case==='upper'||(v.title_case==='source'&&theme.upper)?source.toUpperCase():source;
+  demo.hidden=!v.title_enabled||!source.trim()||!$('resultVideo').hidden;
+  demo.style.left=v.title_x+'%';demo.style.top=v.title_y+'%';
+  demo.style.fontFamily='"'+(ready?titleFontAlias:theme.font||'Arial')+'",sans-serif';
+  demo.style.fontWeight=ready?'400':theme.bold?'700':'400';
+  demo.style.fontSize=Math.max(2,theme.factor*($('preview').clientWidth||330)*v.title_size/100)+'px';
+  demo.style.color=theme.highlight||theme.color;
+  demo.style.background=theme.box?'rgba(0,0,0,.78)':'transparent';
+  demo.style.padding=theme.box?'3px 6px':'0';
+  demo.style.textShadow=theme.box?'none':v.title_style==='outline'?'2px 2px #111,-2px -2px #111,2px -2px #111,-2px 2px #111':'-1px -1px #111,1px 1px #111,0 2px 5px #000';
+  $('titleSizeValue').textContent=v.title_size+'%';$('titleXValue').textContent=v.title_x+'%';$('titleYValue').textContent=v.title_y+'%';
+  $('titleInterval').hidden=v.title_time_mode!=='interval';
+  $('titleEffectSecondsValue').textContent=v.title_effect_seconds.toFixed(1)+' с';
+  $('titleEffectSeconds').disabled=v.title_effect==='none';
+}
+async function loadTitleFont(){
+  const theme=titleTheme(),name=$('titleFont').value,weight=theme.bold?'700':'400',key=name+'|'+weight,seq=++titleFontSeq;
+  titleFontAlias='';titleFontKey='';refreshTitleDemo();
+  if(!name){status('titleFontStatus','Системный шрифт по шаблону. Перетащи текст на миниатюре.');return;}
+  status('titleFontStatus','Загружаю '+name+'…');
+  try{
+    let entry=browserFontCache.get(key);
+    if(!entry){
+      const response=await fetch('/api/film/caption-font?name='+encodeURIComponent(name)+'&weight='+weight+'&v=2');
+      if(!response.ok)throw Error('HTTP '+response.status);
+      const bytes=await response.arrayBuffer();
+      const alias='FilmTitle_'+name.replace(/[^A-Za-z0-9]/g,'_')+'_'+weight;
+      const face=new FontFace(alias,bytes,{weight:'400',style:'normal'});
+      await face.load();document.fonts.add(face);entry={face,alias};browserFontCache.set(key,entry);
+    }
+    if(seq!==titleFontSeq)return;
+    titleFontAlias=entry.alias;titleFontKey=key;status('titleFontStatus',name+' · выбран для кадра и MP4');
+  }catch(e){if(seq===titleFontSeq)status('titleFontStatus','Шрифт не загрузился: '+e.message);}
+  if(seq===titleFontSeq)refreshTitleDemo();
+}
+function editTitle(){
+  if(titleAnimation){titleAnimation.cancel();titleAnimation=null;}
+  showEditableFrame();refreshTitleDemo();
+}
+function playTitleEffect(){
+  editTitle();
+  const v=titleSettings(),demo=$('titleSample');
+  if(demo.hidden){status('titleFontStatus','Включи верхний текст и введи надпись.');return;}
+  const clipDuration=timestamp($('end').value)-timestamp($('start').value);
+  let length=clipDuration;
+  if(v.title_time_mode==='interval')length=Math.min(v.title_end,clipDuration)-v.title_start;
+  if(!(length>0)){status('titleFontStatus','Укажи корректный интервал текста.');return;}
+  const rect=$('preview').getBoundingClientRect();
+  const base='translate(-50%,-50%)',shift={slide_up:[0,rect.height*.08],slide_down:[0,-rect.height*.08],slide_left:[rect.width*.12,0],slide_right:[-rect.width*.12,0]};
+  let from={transform:base,opacity:1};
+  if(v.title_effect==='fade')from.opacity=0;
+  if(v.title_effect==='pop')from.transform=base+' scale(.65)';
+  if(shift[v.title_effect]){const [x,y]=shift[v.title_effect];from.transform=base+' translate('+x+'px,'+y+'px)';}
+  if(v.title_effect==='none'){status('titleFontStatus','Без анимации · текст показан сразу.');return;}
+  titleAnimation=demo.animate([from,{transform:base,opacity:1}],{duration:Math.min(length,v.title_effect_seconds)*1000,easing:'linear'});
+  status('titleFontStatus','Предпросмотр появления · в MP4 '+(v.title_time_mode==='full'?'с начала клипа':v.title_start+'–'+Math.min(v.title_end,clipDuration)+' с'));
+}
+for(const id of titleFields)$(id).addEventListener('input',editTitle);
+for(const id of ['titleStyle','titleFont'])$(id).addEventListener('change',loadTitleFont);
+$('titlePlay').onclick=playTitleEffect;
+$('titleReset').onclick=()=>{$('titleX').value='50';$('titleY').value='15';editTitle();};
+const titleDrag=$('titleSample');
+let titleDragOffset=null;
+titleDrag.addEventListener('pointerdown',e=>{
+  if(titleDrag.hidden)return;
+  if(titleAnimation){titleAnimation.cancel();titleAnimation=null;}
+  const rect=$('preview').getBoundingClientRect();
+  titleDragOffset=[e.clientX-rect.left-rect.width*Number($('titleX').value)/100,e.clientY-rect.top-rect.height*Number($('titleY').value)/100];
+  e.preventDefault();titleDrag.setPointerCapture(e.pointerId);
+});
+titleDrag.addEventListener('pointermove',e=>{
+  if(!titleDragOffset||!titleDrag.hasPointerCapture(e.pointerId))return;
+  const r=$('preview').getBoundingClientRect();if(!r.width||!r.height)return;
+  $('titleX').value=String(Math.round(Math.max(5,Math.min(95,(e.clientX-r.left-titleDragOffset[0])/r.width*100))));
+  $('titleY').value=String(Math.round(Math.max(5,Math.min(95,(e.clientY-r.top-titleDragOffset[1])/r.height*100))));
+  refreshTitleDemo();e.preventDefault();
+});
+for(const event of ['pointerup','pointercancel','lostpointercapture'])titleDrag.addEventListener(event,()=>{titleDragOffset=null;});
+titleDrag.addEventListener('keydown',e=>{
+  const map={ArrowLeft:['titleX',-1],ArrowRight:['titleX',1],ArrowUp:['titleY',-1],ArrowDown:['titleY',1]};
+  if(!map[e.key])return;
+  const [id,delta]=map[e.key];$(id).value=String(Math.max(5,Math.min(95,Number($(id).value)+delta)));e.preventDefault();refreshTitleDemo();
+});
 function setCaptionPositionByPointer(e){
   const rect=$('preview').getBoundingClientRect();
   if(!rect.height)return;
@@ -1501,7 +1674,7 @@ $('editPreviewBtn').onclick=editCaption;
 $('showResultBtn').onclick=()=>{
   const video=$('resultVideo');
   if(!video.src)return;
-  $('previewImage').hidden=true;$('captionSample').hidden=true;$('emptyPreview').hidden=true;
+  $('previewImage').hidden=true;$('captionSample').hidden=true;$('titleSample').hidden=true;$('emptyPreview').hidden=true;
   if(resultDimensions)setPreviewGeometry(...resultDimensions);
   video.hidden=false;
   $('editPreviewBtn').classList.add('secondary');$('showResultBtn').classList.remove('secondary');
@@ -1876,7 +2049,8 @@ function buildRenderPayload(start,end){
     caption_no_punctuation:$('captionNoPunctuation').checked,
     caption_censor:$('captionCensor').checked,
     caption_size_percent:Number($('captionSize').value),
-    caption_case:$('captionCase').value
+    caption_case:$('captionCase').value,
+    ...titleSettings()
   };
 }
 const pausePoll=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -2059,7 +2233,7 @@ const fullPresetFields=[
   'ratio','size','fps','renderSpeed','exportBitrate','face','faceFocus',
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionCensor','captionSize',
-  'captionCase','captionPosition','captionOffset',
+  'captionCase','captionPosition','captionOffset',...titleFields,
   'previewPosition','video2xEnabled','video2xModel','vividEnabled','cinematicEnabled','adaptiveHdr','adaptiveHdrStrength',...Object.values(cinemaControls).map(id=>'cinema'+id),'faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
 ];
 function readFullPresets(){
@@ -2102,13 +2276,16 @@ function restoreFullPreset(settings){
   $('captionCensor').checked=true;
   $('exportBitrate').value='high';
   $('adaptiveHdr').checked=false;$('adaptiveHdrStrength').value='75';
+  for(const id of titleFields){const el=$(id);if(el.type==='checkbox')el.checked=el.defaultChecked;else if(el.tagName==='SELECT')el.selectedIndex=0;else el.value=el.defaultValue;}
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
     if(el.type==='checkbox'){
       if(typeof value==='boolean')el.checked=value;
     }else if(el.tagName==='SELECT'){
       if(typeof value==='string'&&Array.from(el.options).some(opt=>opt.value===value))el.value=value;
-    }else if(el.type==='range'){
+    }else if(id==='titleText'){
+      if(typeof value==='string')el.value=value.slice(0,300);
+    }else if(el.type==='range'||el.type==='number'){
       if(typeof value==='string'&&value.trim()!==''&&Number.isFinite(Number(value)))
         el.value=String(Math.max(Number(el.min),Math.min(Number(el.max),Number(value))));
     }
@@ -2126,7 +2303,7 @@ function restoreFullPreset(settings){
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');
   showEditableFrame();updateSize();refreshCaptionDemo();
-  loadSelectedCaptionFont();
+  loadSelectedCaptionFont();loadTitleFont();
   // showEditableFrame may restore the old still geometry; prefer the
   // selected format until the refreshed frame arrives.
   updateSize();
