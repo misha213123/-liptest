@@ -204,14 +204,64 @@ def nvenc_ready():
     return _NVENC_READY
 
 
+def is_access_violation(error):
+    return "0xC0000005" in str(error).upper().replace("0X", "0x")
+
+
+def serial_render_command(command):
+    """Keep the entire filter graph; limit decoder/filter concurrency on retry."""
+    result = list(command)
+    for flag in ("-filter_threads", "-filter_complex_threads"):
+        while flag in result:
+            index = result.index(flag)
+            del result[index:index+2]
+    result[1:1] = ["-filter_threads", "1", "-filter_complex_threads", "1"]
+    # Decoder options belong immediately before each input.
+    for index in reversed([i for i, value in enumerate(result) if value == "-i"]):
+        result[index:index] = ["-threads:v", "1"]
+    if "libx264" in result or "ffv1" in result:
+        for index in reversed([i for i, value in enumerate(result) if value == "-threads:v"
+                               and i > max(j for j, v in enumerate(result) if v == "-i")]):
+            del result[index:index+2]
+        result[-1:-1] = ["-threads:v", "2"]
+    return result
+
+
+def encode_resilient(command, duration, **kwargs):
+    try:
+        return encode_with_progress(command, duration, **kwargs)
+    except RuntimeError as exc:
+        if not is_access_violation(exc):
+            raise
+        print("[ffmpeg] Access violation; retry with isolated decoder/filter threads. All filters and subtitles retained.", flush=True)
+        progress("Повтор рендера в стабильном режиме", kwargs.get("progress_start", 62))
+    stable = serial_render_command(command)
+    try:
+        return encode_with_progress(stable, duration, **kwargs)
+    except RuntimeError as exc:
+        if not is_access_violation(exc) or os.name != "nt" or uses_aniflow(stable):
+            raise
+        # The previously installed, verified 8.0.1 binary is independent of
+        # the system build. No new download and no replacement of FFmpeg.
+        alternate = OUT / "film_tools" / "ffmpeg-8.0.1" / "ffmpeg.exe"
+        if not alternate.is_file() or Path(stable[0]).resolve() == alternate.resolve():
+            raise
+        if "h264_nvenc" in stable:
+            # NVENC already selected a compatible binary. Let caller retry CPU.
+            raise
+        stable[0] = str(alternate)
+        print("[ffmpeg] Retrying with existing compatible FFmpeg 8.0.1.", flush=True)
+        return encode_with_progress(stable, duration, **kwargs)
+
+
 def encode_accelerated(command, duration, *, turbo=True, **kwargs):
     if not turbo or "libx264" not in command:
-        return encode_with_progress(command, duration, **kwargs)
+        return encode_resilient(command, duration, **kwargs)
     cpu = list(command)
     if "-preset" in cpu:
         cpu[cpu.index("-preset")+1] = "fast"
     if not nvenc_ready():
-        return encode_with_progress(cpu, duration, **kwargs)
+        return encode_resilient(cpu, duration, **kwargs)
     gpu = list(command)
     gpu[0] = _NVENC_BINARY or FFMPEG
     if uses_aniflow(gpu) and gpu[0] != command[0]:
@@ -226,7 +276,7 @@ def encode_accelerated(command, duration, *, turbo=True, **kwargs):
             aniflow_preflight(gpu[0], match.group(0))
         except Exception as exc:
             print("[gpu] Compatible NVENC build cannot run Aniflow; use original FFmpeg with CPU encoding.", flush=True)
-            return encode_with_progress(cpu, duration, **kwargs)
+            return encode_resilient(cpu, duration, **kwargs)
     crf = gpu[gpu.index("-crf")+1] if "-crf" in gpu else "16"
     for flag in ("-c:v", "-preset", "-crf", "-threads:v", "-x264-params"):
         if flag in gpu:
@@ -236,10 +286,10 @@ def encode_accelerated(command, duration, *, turbo=True, **kwargs):
                    "-cq", crf, "-b:v", "0"]
     try:
         print("[gpu] NVIDIA NVENC H.264 active; CPU handles filters.", flush=True)
-        return encode_with_progress(gpu, duration, **kwargs)
+        return encode_resilient(gpu, duration, **kwargs)
     except RuntimeError as exc:
         print("[gpu] NVENC export failed; retry CPU H.264: " + str(exc)[-350:], flush=True)
-        return encode_with_progress(cpu, duration, **kwargs)
+        return encode_resilient(cpu, duration, **kwargs)
 
 
 def probe(path: Path) -> dict:
@@ -949,35 +999,36 @@ def render(job: dict) -> dict:
     ]
     motion_temp = out / "motion_native.mkv"
     try:
-        if clean_hd and optical and not ai_enabled and not detail_requested and not beauty_enabled:
-            # Isolate the previously working motion filter from cleanup,
-            # scaling, color, subtitle rendering and x264. Lossless native
-            # intermediate avoids double compression and preserves true 60 FPS.
+        if optical and not ai_enabled and not detail_requested and not beauty_enabled:
+            # Keep expensive native motion estimation separate from scaling,
+            # LUT, blur composition and libass. Lossless FFV1 preserves detail.
             motion_filter = optical_motion_filter(metadata["fps"], fps, True, turbo)
-            first_filters = vf[:2] + ["format=yuv420p", motion_filter]
+            split = vf.index(motion_filter)
+            first_filters = vf[:split] + ["format=yuv420p", motion_filter,
+                                          "tpad=stop_mode=clone:stop_duration=0.25"]
             first_cmd = [
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "1",
                 "-ss", str(start), "-i", str(source), "-t", str(duration),
                 "-map", "0:v:0", "-an", "-vf", ",".join(first_filters),
-                "-c:v", "ffv1", "-threads:v", "6" if turbo else "4", str(motion_temp),
+                "-c:v", "ffv1", "-threads:v", "4" if turbo else "2", str(motion_temp),
             ]
             progress("Этап 1/2: плавность 60 FPS на исходном разрешении", 62)
             try:
-                encode_with_progress(first_cmd, duration, progress_start=62, progress_span=17)
+                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17)
             except RuntimeError as exc:
-                if "0xC0000005" not in str(exc):
+                if not is_access_violation(exc):
                     raise
                 print("[motion] Native crash; retrying with simpler motion compensation (still real interpolation).", flush=True)
-                first_filters[-1] = (
+                first_filters[-2] = (
                     f"minterpolate=fps={int(fps)}:mi_mode=mci:mc_mode=obmc:"
                     "me_mode=bilat:vsbmc=0:scd=fdiff:scd_threshold=10"
                 )
                 first_cmd[first_cmd.index("-vf") + 1] = ",".join(first_filters)
-                encode_with_progress(first_cmd, duration, progress_start=62, progress_span=17)
-            progress("Этап 2/2: очистка, апскейл, цвет и субтитры", 79)
-            final_filters = [f for f in vf[2:] if f != motion_filter]
+                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17)
+            progress("Этап 2/2: апскейл, цвет и субтитры", 79)
+            final_filters = vf[split+1:]
             cmd = [
-                FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "4" if turbo else "1",
+                FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "1", "-filter_complex_threads", "1",
                 "-i", str(motion_temp), "-ss", str(start), "-i", str(source),
                 "-t", str(duration), "-map", "0:v:0", "-map", "1:a:0?",
                 "-vf", ",".join(final_filters),
@@ -1155,6 +1206,13 @@ def render(job: dict) -> dict:
             ], duration, turbo=turbo, progress_start=98, progress_span=1)
             canvas_output.replace(dest)
             finished = probe(dest)
+    expected_dimensions = (canvas_w, canvas_h) if blur_enabled else (target_w, target_h)
+    if (finished["width"], finished["height"]) != expected_dimensions:
+        raise RuntimeError("Итоговое разрешение не соответствует выбранному формату.")
+    if fps_choice != "source" and abs(finished["fps"] - float(fps_choice)) > .5:
+        raise RuntimeError("Итоговый FPS не соответствует настройкам.")
+    if abs(finished["duration"] - duration) > .85:
+        raise RuntimeError("Итоговый файл неполный: длительность не совпадает с выбранным отрезком.")
     from film_exports import publish_final
     export_name = publish_final(dest, OUT / "film_exports", job, start, end)
     (out / "export_name.txt").write_text(export_name, encoding="utf-8")
