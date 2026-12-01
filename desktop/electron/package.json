@@ -1,6 +1,6 @@
 {
   "name": "auto-clipper-studio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Auto-Clipper desktop application",
   "author": "Auto-Clipper",
   "main": "main.js",

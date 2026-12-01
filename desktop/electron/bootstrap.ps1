@@ -1,5 +1,9 @@
 param([ValidateSet('Launch','Update')][string]$Mode='Launch',[switch]$ConfirmedUpdate)
 $ErrorActionPreference='Stop'
+[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
+$env:GIT_TERMINAL_PROMPT='0'
+$env:GCM_INTERACTIVE='Never'
+function Stage([string]$message){[Console]::WriteLine('[desktop] '+$message)}
 Add-Type -AssemblyName System.Windows.Forms
 $homeDir=Join-Path $env:LOCALAPPDATA 'AutoClipperDesktop'
 New-Item -ItemType Directory -Force -Path $homeDir | Out-Null
@@ -51,14 +55,14 @@ function Read-Session {
 }
 function Desktop-Status($session){
     if(!$session -or !$session.token){return $null}
-    try{return Invoke-RestMethod -Uri "$url/api/desktop/status" -Headers @{'X-Auto-Clipper-Desktop'=$session.token} -TimeoutSec 3}catch{return $null}
+    try{return Invoke-RestMethod -UseBasicParsing -Uri "$url/api/desktop/status" -Headers @{'X-Auto-Clipper-Desktop'=$session.token} -TimeoutSec 3}catch{return $null}
 }
 $mutex=New-Object Threading.Mutex($false,'Local\AutoClipperDesktopSetup')
 $locked=$false
 try {
     $locked=$mutex.WaitOne(0)
     if(!$locked){throw 'Auto-Clipper is already starting or updating.'}
-    Write-Host 'Auto-Clipper Desktop - setup and update' -ForegroundColor Cyan
+    Stage 'Checking project folder and Git...'
     Refresh-Path
     $git=Require-Exe 'git.exe' 'Git.Git'
     $root=$null
@@ -86,10 +90,10 @@ try {
         $session=Read-Session
         $status=Desktop-Status $session
         if(!$status -or $session.root -ne $root){throw 'Port 3000 is already occupied. Finish any render and close the old Auto-Clipper terminal, then use the desktop shortcut.'}
-        if($Mode -ne 'Update'){return}
-        if($status.busy){throw 'A job is running. Finish all rendering and analysis before updating.'}
-        if(!$ConfirmedUpdate -and !(Ask 'Close the idle local server, download repository updates and restart? Close other Auto-Clipper windows and finish uploads first.')){return}
-        Invoke-RestMethod -Uri "$url/api/desktop/stop" -Method Post -Headers @{'X-Auto-Clipper-Desktop'=$session.token} -TimeoutSec 5 | Out-Null
+        if($status.busy){if($Mode -eq 'Launch'){Stage 'Existing render is active; keeping current server.';return};throw 'A job is running. Finish all rendering and analysis before updating.'}
+        Stage 'Stopping idle local server...'
+        if($Mode -eq 'Update' -and !$ConfirmedUpdate -and !(Ask 'Close the idle local server, download repository updates and restart? Close other Auto-Clipper windows and finish uploads first.')){return}
+        Invoke-RestMethod -UseBasicParsing -Uri "$url/api/desktop/stop" -Method Post -Headers @{'X-Auto-Clipper-Desktop'=$session.token} -TimeoutSec 5 | Out-Null
         for($n=0;$n -lt 50 -and (Port-Open);$n++){Start-Sleep -Milliseconds 200}
         if(Port-Open){throw 'Server has not stopped; no update applied.'}
     }
@@ -99,12 +103,13 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Could not check the repository.'}
     if($dirty){Write-Warning 'Tracked local changes detected. Update skipped; no changes overwritten.'}
     else{
-        Write-Host 'Checking GitHub main...' -ForegroundColor Cyan
-        & $git -C $root pull --ff-only origin main | Out-Host
+        Stage 'Downloading repository changes from GitHub...'
+        & $git -c credential.interactive=never -c http.lowSpeedLimit=100 -c http.lowSpeedTime=30 -C $root pull --ff-only origin main | Out-Host
         if($LASTEXITCODE -ne 0){Write-Warning 'Update unavailable or histories differ. Keeping local version.'}
     }
     $server=Join-Path $root 'webjs\server.js'
     if(!(Test-Path -LiteralPath $server) -or !(Select-String -LiteralPath $server -SimpleMatch '/api/desktop/status' -Quiet)){throw 'Desktop-compatible repository update is required before starting.'}
+    Stage 'Checking Node.js and Python...'
     $node=Require-Exe 'node.exe' 'OpenJS.NodeJS.LTS'
     $py=Join-Path $root '.venv\Scripts\python.exe'
     if(!(Test-Path -LiteralPath $py)){
@@ -117,8 +122,8 @@ try {
     $hash=(Get-FileHash -LiteralPath $req -Algorithm SHA256).Hash
     $stamp=Join-Path $root '.venv\autoclipper-requirements.sha256'
     if(!(Test-Path -LiteralPath $stamp) -or (Get-Content -LiteralPath $stamp -Raw).Trim() -ne $hash){
-        Write-Host 'Checking Python dependencies (existing packages are reused)...' -ForegroundColor Cyan
-        & $py -m pip install -r $req | Out-Host
+        Stage 'Checking Python packages (existing packages are reused)...'
+        & $py -m pip --disable-pip-version-check --no-input --timeout 30 --retries 2 install -r $req | Out-Host
         if($LASTEXITCODE -ne 0){throw 'Python dependency installation failed. See the console output.'}
         Set-Content -LiteralPath $stamp -Value $hash -Encoding ASCII
     }
@@ -129,9 +134,12 @@ try {
     $token=[Guid]::NewGuid().ToString('N')+[Guid]::NewGuid().ToString('N')
     $env:CLIPPER_DESKTOP_TOKEN=$token;$env:PORT='3000';$env:CLIPPER_PY=$py
     Save-Json @{token=$token;root=$root} $sessionFile
+    Stage 'Starting Node.js in the project folder...'
     $process=Start-Process -FilePath $node -ArgumentList ('"'+$server+'"') -WorkingDirectory (Join-Path $root 'webjs') -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output 'desktop-server.log') -RedirectStandardError (Join-Path $output 'desktop-server-error.log')
     Remove-Item Env:CLIPPER_DESKTOP_TOKEN -ErrorAction SilentlyContinue
-    for($n=0;$n -lt 120;$n++){
+    Stage 'Waiting for the local server...'
+    $deadline=[DateTime]::UtcNow.AddSeconds(90)
+    while([DateTime]::UtcNow -lt $deadline){
         if($process.HasExited){throw "Local server stopped. See $output\desktop-server-error.log"}
         if(Desktop-Status (Read-Session)){return}
         Start-Sleep -Milliseconds 500

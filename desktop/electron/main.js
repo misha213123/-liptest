@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,Menu,dialog,shell,ipcMain,globalShortcut}=require('electron');
+const {app,BrowserWindow,Menu,dialog,shell,ipcMain}=require('electron');
 const {spawn}=require('node:child_process');
 const fs=require('node:fs');
 const path=require('node:path');
@@ -10,6 +10,12 @@ const stateDir=path.join(process.env.LOCALAPPDATA||app.getPath('userData'),'Auto
 app.setName('Auto-Clipper Studio');
 app.setAppUserModelId('com.autoclipper.studio');
 let win=null, preparing=false, quitting=false, child=null, ready=false;
+const startupLog=path.join(stateDir,'desktop-startup.log');
+function progress(message){
+  const msg=String(message).slice(0,400);
+  try{fs.mkdirSync(stateDir,{recursive:true});fs.appendFileSync(startupLog,new Date().toISOString()+' '+msg+'\n')}catch{}
+  if(win&&!win.isDestroyed())win.webContents.send('desktop:progress',msg);
+}
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 function status(){
   return new Promise(resolve=>{
@@ -31,12 +37,39 @@ function bootstrap(mode){
   return new Promise((resolve,reject)=>{
     const ps=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
     const script=app.isPackaged?path.join(process.resourcesPath,'bootstrap.ps1'):path.join(__dirname,'bootstrap.ps1');
-    child=spawn(ps,['-NoLogo','-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode,...(mode==='Update'?['-ConfirmedUpdate']:[])],
+    const proc=spawn(ps,['-NoLogo','-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',script,'-Mode',mode,...(mode==='Update'?['-ConfirmedUpdate']:[])],
       {windowsHide:true,stdio:['ignore','pipe','pipe']});
-    let tail='';
-    for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{tail=(tail+b.toString()).slice(-9000)});
-    child.once('error',e=>{child=null;reject(e)});
-    child.once('close',code=>{child=null;code===0?resolve():reject(new Error(tail.trim()||'PowerShell exit '+code))});
+    child=proc;
+    let tail='',pending='',settled=false,lastActivity=Date.now();
+    const started=Date.now();
+    function finish(error){
+      if(settled)return;
+      settled=true;clearInterval(watchdog);
+      if(child===proc)child=null;
+      proc.stdout.destroy();proc.stderr.destroy();
+      error?reject(error):resolve();
+    }
+    const watchdog=setInterval(()=>{
+      if(Date.now()-lastActivity>180000||Date.now()-started>1800000){
+        progress('Запуск не завершился: превышено время ожидания.');
+        // Do not kill Node, Python, FFmpeg or an unrelated server tree.
+        proc.kill();
+        finish(new Error('Превышено время ожидания запуска. Проверь desktop-startup.log и повтори запуск. Незавершённые дочерние операции могут ещё выполняться.'));
+      }
+    },1000);
+    for(const stream of [proc.stdout,proc.stderr])stream.on('data',b=>{
+      lastActivity=Date.now();
+      const chunk=b.toString();tail=(tail+chunk).slice(-6000);
+      if(stream===proc.stdout){
+        pending+=chunk;
+        const lines=pending.split(/\r?\n/);pending=lines.pop().slice(-1000);
+        for(const line of lines)if(line.startsWith('[desktop] '))progress(line.slice(10));
+      }
+    });
+    proc.once('error',finish);
+    // 'close' can wait indefinitely for inherited stdio handles; the
+    // bootstrap's process exit plus a separate HTTP readiness check is enough.
+    proc.once('exit',code=>finish(code===0?null:new Error(tail.trim()||'PowerShell exit '+code)));
   });
 }
 async function prepare(mode){
@@ -53,7 +86,9 @@ async function prepare(mode){
     }
     ready=false;
     await win.loadFile(path.join(__dirname,'loading.html'));
+    progress('Проверка локального проекта...');
     await bootstrap(mode);
+    progress('Проверка доступности движка...');
     const st=await status();
     if(!st)throw new Error('Local Auto-Clipper server is not ready.');
     await win.webContents.session.clearCache();
@@ -62,6 +97,7 @@ async function prepare(mode){
   }catch(e){
     await dialog.showMessageBox(win,{type:'error',title:'Auto-Clipper',message:'Не удалось запустить или обновить приложение.',detail:String(e.message).slice(-6000)});
     if(await status()){await win.loadURL(origin+'/film.html');ready=true;}
+    else{progress('Запуск не завершён. Нажми «Повторить запуск» или открой журнал.');win.webContents.send('desktop:failed');}
   }finally{preparing=false;}
 }
 function makeWindow(){
@@ -103,6 +139,11 @@ function makeWindow(){
   ]));
   prepare('Launch');
 }
+function trustedLoading(event){
+  return !!win&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url.startsWith('file:')&&event.senderFrame.url.endsWith('/loading.html');
+}
+ipcMain.handle('desktop:retry',async event=>{if(trustedLoading(event)&&!preparing)await prepare('Launch')});
+ipcMain.handle('desktop:log',async event=>{if(trustedLoading(event))await shell.openPath(startupLog)});
 ipcMain.handle('desktop:update',async event=>{
   if(!win||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||!local(event.senderFrame.url))return;
   await prepare('Update');
