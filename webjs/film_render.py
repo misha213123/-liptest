@@ -999,7 +999,7 @@ def render(job: dict) -> dict:
     if cleanup:
         print('[vivid] Native crop cleanup: '+', '.join(cleanup),flush=True)
     if optical and not detail_requested and not video2x_native:
-        vf.append(optical_motion_filter(metadata["fps"], fps, True, turbo))
+        vf.append(optical_motion_filter(metadata["fps"], fps, True, False))
         print(
             f"[motion] Real motion-compensated interpolation "
             f"{metadata['fps']:.2f} -> {fps} FPS, at native "
@@ -1122,7 +1122,7 @@ def render(job: dict) -> dict:
         if optical and not ai_enabled and not detail_requested:
             # Keep expensive native motion estimation separate from scaling,
             # LUT, blur composition and libass. Lossless FFV1 preserves detail.
-            motion_filter = optical_motion_filter(metadata["fps"], fps, True, turbo)
+            motion_filter = optical_motion_filter(metadata["fps"], fps, True, False)
             split = vf.index(motion_filter)
             first_filters = vf[:split] + ["format=yuv420p", motion_filter,
                                           "tpad=stop_mode=clone:stop_duration=0.25"]
@@ -1138,7 +1138,7 @@ def render(job: dict) -> dict:
             gpu_success = False
             multiplier = turbo_rife_multiplier(metadata["fps"], fps) if turbo else 1
             if turbo and multiplier == 1:
-                print("[motion] Direct CPU interpolation: source FPS outside supported RIFE multipliers.",flush=True)
+                print("[motion] Exact-cadence HQ CPU interpolation: RIFE multiplier does not match delivery FPS.",flush=True)
             if multiplier > 1:
                 gpu_stage_started = False
                 try:
@@ -1191,7 +1191,7 @@ def render(job: dict) -> dict:
                         ui_event("phase_error", message=str(exc)[-500:])
                     print("[motion] GPU RIFE unavailable; retry real CPU interpolation: " + str(exc)[-500:], flush=True)
             if not gpu_success:
-                ui_phase("motion", "Интерполяция движения", "CPU")
+                ui_phase("motion", f"Максимальная плавность · точные {int(fps)} FPS", "CPU · HQ motion")
                 progress(f"Этап 1/2: плавность {int(fps)} FPS на исходном разрешении", 62)
                 # The bundled compatible build avoids repeating the known
                 # Windows FFmpeg 9.0 native motion crash when available.
@@ -1287,7 +1287,7 @@ def render(job: dict) -> dict:
                 enhanced_info["fps"], target_fps,
                 bool(job.get("optical_flow", False)) or (
                     rife_multiplier > 1 and not ai_succeeded
-                ), turbo=turbo
+                ), turbo=False
             )
             final_filters.append(interpolator or f"fps={target_fps}")
             if interpolator:
