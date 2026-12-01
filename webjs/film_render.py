@@ -76,7 +76,7 @@ def run(command, timeout=7200):
     return p
 
 
-def encode_with_progress(command: list[str], duration: float, timeout: int = 10800, progress_start: int = 62, progress_span: int = 36):
+def encode_with_progress(command: list[str], duration: float, timeout: int = 10800, progress_start: int = 62, progress_span: int = 36, stage: str = "Кодирую итоговый MP4"):
     """Keep the UI updated during long 4K/optical-flow encodes."""
     command = gpu_command(command)
     command = command[:1] + ["-progress", "pipe:1", "-nostats"] + command[1:]
@@ -110,7 +110,7 @@ def encode_with_progress(command: list[str], duration: float, timeout: int = 108
                     current = sec(raw)
                     pct = min(progress_start + progress_span, progress_start + int(current / max(1, duration) * progress_span))
                     if pct > last_percent:
-                        progress("Кодирую итоговый MP4", pct)
+                        progress(stage, pct)
                         last_percent = pct
                 except (ValueError, ZeroDivisionError):
                     pass
@@ -833,6 +833,7 @@ def render(job: dict) -> dict:
     speed_mode = str(job.get("render_speed") or "turbo")
     fast = speed_mode == "fast" and not ai_enabled and not detail_requested
     turbo = speed_mode != "quality"
+    print(f"[render] Speed mode={speed_mode}; beauty={beauty_enabled}; Video2X={ai_enabled}",flush=True)
     fps_choice = str(job.get("fps") or "source")
     if fps_choice not in ("source", "30", "60"):
         raise ValueError("Неверная частота кадров.")
@@ -983,11 +984,13 @@ def render(job: dict) -> dict:
     beauty_stats = {}
     beauty_source = out / "beauty_source.mp4"
     if beauty_enabled:
+        beauty_started=time.monotonic()
         beauty_source, beauty_stats = beauty_process_clip(
             source, beauty_source, FFMPEG, start, duration,
             metadata["fps"], iw, ih, beauty_opts,
             OUT / "film_models", report=progress,
         )
+        print(f"[timing] Face Beauty: {time.monotonic()-beauty_started:.1f} s",flush=True)
     progress("Рендер Ultra HD / плавность", 61)
     prepared = out / "film_prepared.mp4" if (ai_enabled or detail_requested) else dest
     if beauty_enabled:
@@ -1025,11 +1028,13 @@ def render(job: dict) -> dict:
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "1",
                 *(["-i",str(beauty_source)] if beauty_enabled else ["-ss",str(start),"-i",str(source)]),
                 "-t", str(duration), "-map", "0:v:0", "-an", "-vf", ",".join(first_filters),
-                "-c:v", "ffv1", "-threads:v", "4" if turbo else "2", str(motion_temp),
+                "-c:v", "ffv1", "-level", "3", "-slices", "4",
+                "-threads:v", "4" if turbo else "2", str(motion_temp),
             ]
-            progress("Этап 1/2: плавность 60 FPS на исходном разрешении", 62)
+            motion_started=time.monotonic()
+            progress(f"Этап 1/2: плавность {int(fps)} FPS на исходном разрешении", 62)
             try:
-                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17)
+                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17, stage="Этап 1/2: интерполяция движения")
             except RuntimeError as exc:
                 if not is_access_violation(exc):
                     raise
@@ -1039,11 +1044,15 @@ def render(job: dict) -> dict:
                     "me_mode=bilat:vsbmc=0:scd=fdiff:scd_threshold=10"
                 )
                 first_cmd[first_cmd.index("-vf") + 1] = ",".join(first_filters)
-                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17)
+                encode_resilient(first_cmd, duration, progress_start=62, progress_span=17, stage="Этап 1/2: интерполяция движения")
+            print(f"[timing] Native motion interpolation: {time.monotonic()-motion_started:.1f} s",flush=True)
+            final_started=time.monotonic()
             progress("Этап 2/2: апскейл, цвет и субтитры", 79)
             final_filters = vf[split+1:]
             cmd = [
-                FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "1", "-filter_complex_threads", "1",
+                FFMPEG, "-hide_banner", "-y", "-nostdin",
+                "-filter_threads", "4" if turbo else "1",
+                "-filter_complex_threads", "4" if turbo else "1",
                 "-i", str(motion_temp), "-ss", str(start), "-i", str(source),
                 "-t", str(duration), "-map", "0:v:0", "-map", "1:a:0?",
                 "-vf", ",".join(final_filters),
@@ -1052,12 +1061,16 @@ def render(job: dict) -> dict:
                 "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart",
                 str(prepared),
             ]
-            encode_accelerated(cmd, duration, turbo=turbo, progress_start=79, progress_span=19)
+            encode_accelerated(cmd, duration, turbo=turbo, progress_start=79, progress_span=19,
+                               stage="Этап 2/2: цвет, субтитры и MP4")
+            print(f"[timing] Final export: {time.monotonic()-final_started:.1f} s",flush=True)
         else:
+            final_started=time.monotonic()
             encode_accelerated(
                 cmd, duration, turbo=turbo, timeout=10800, progress_start=62,
                 progress_span=9 if (ai_enabled or detail_requested) else 36,
             )
+            print(f"[timing] FFmpeg export: {time.monotonic()-final_started:.1f} s",flush=True)
     finally:
         motion_temp.unlink(missing_ok=True)
         if beauty_enabled:

@@ -239,6 +239,7 @@ class VideoProcessor:
         self.missed = 0
         self.faces_seen = 0
         self.previous_small = None
+        self.last_detection = -100
 
     def process(self, frame):
         cv2, np = self.cv2, self.np
@@ -252,8 +253,13 @@ class VideoProcessor:
                 if difference > 34:
                     self.boxes = []
                     self.missed = 100
+                    self.last_detection = -100
             self.previous_small = gray
-            if self.frame_index % 7 == 0 or not self.boxes:
+            # Repeated expensive detection on every frame without a face
+            # wastes CPU. Reacquire within five frames or immediately on cuts.
+            interval = 7 if self.boxes else 5
+            if self.frame_index-self.last_detection >= interval:
+                self.last_detection = self.frame_index
                 found = detect_faces(frame, cv2, self.detector, self.profile)
                 if found:
                     self.boxes = found
