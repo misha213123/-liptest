@@ -78,7 +78,7 @@ def detect_faces(frame, cv2, detector, profile=None) -> list[tuple[int, int, int
     if detector is None:
         return []
     h, w = frame.shape[:2]
-    factor = min(1.0, 640.0 / max(w, h))
+    factor = min(1.0, 800.0 / max(w, h))
     small = cv2.resize(frame, None, fx=factor, fy=factor) if factor < 1.0 else frame
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     gray = cv2.equalizeHist(gray)
@@ -92,6 +92,13 @@ def detect_faces(frame, cv2, detector, profile=None) -> list[tuple[int, int, int
             gray, scaleFactor=1.12, minNeighbors=4,
             minSize=(min_face, min_face),
         )))
+    # The profile cascade is directional. Try the opposite orientation
+    # when the first two detectors found no face, rather than silently skip.
+    if profile is not None and not candidates:
+        mirrored=cv2.flip(gray,1)
+        for x,y,bw,bh in profile.detectMultiScale(
+                mirrored,scaleFactor=1.12,minNeighbors=4,minSize=(min_face,min_face)):
+            candidates.append((gray.shape[1]-x-bw,y,bw,bh))
     scale = 1.0 / factor
     boxes = []
     for x, y, bw, bh in candidates:
@@ -223,7 +230,7 @@ class BeautyBilateralBackend:
 
 
 def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
-                bilateral=None):
+                bilateral=None, stats=None):
     """Retouch skin within a soft face ellipse, preserving lips/eyes/contours."""
     if not skin_strength and not tone_strength:
         return frame
@@ -249,8 +256,12 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
 
     ycrcb = cv2.cvtColor(region, cv2.COLOR_BGR2YCrCb)
     cr, cb = ycrcb[:, :, 1], ycrcb[:, :, 2]
-    skin = ((cr >= 119) & (cr <= 187) & (cb >= 73) & (cb <= 148)).astype(np.uint8)
-    # Avoid mixing the skin with hair, background and the facial silhouette.
+    # Soft chroma confidence accepts cooler / warmer cinematic lighting.
+    # Keep a geometric face mask and reject very dark pixels (hair/shadows).
+    cr=cr.astype(np.float32);cb=cb.astype(np.float32)
+    light=ycrcb[:,:,0].astype(np.float32)
+    skin=np.clip((cr-109)/12,0,1)*np.clip((204-cr)/17,0,1)*np.clip((cb-57)/16,0,1)*np.clip((164-cb)/16,0,1)
+    skin*=np.clip((light-18)/20,0,1)
     inner_skin = cv2.erode(skin, np.ones((3,3), np.uint8))
     mask = ellipse.astype(np.float32)/255.0 * inner_skin
     feather = max(1.0, min(w,h)*.022)
@@ -261,12 +272,12 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
     # Protect the nose, nostrils, lips, eyelids and other structural edges
     # even when the detected face is turned or the box is slightly offset.
     # Measure edges on a lightly smoothed guide, not on individual pores.
-    guide=cv2.GaussianBlur(ycrcb,(3,3),.65).astype(np.float32)
+    guide=cv2.GaussianBlur(ycrcb,(5,5),1.1).astype(np.float32)
     gx=cv2.Sobel(guide,cv2.CV_32F,1,0,ksize=3,scale=.125)
     gy=cv2.Sobel(guide,cv2.CV_32F,0,1,ksize=3,scale=.125)
     edge=np.max(np.sqrt(gx*gx+gy*gy),axis=2)
     edge=cv2.dilate(edge,np.ones((3,3),np.uint8))
-    protection=1./(1.+(edge/6.)**4)
+    protection=1./(1.+(edge/(6.+5.*skin_strength))**4)
     mask *= protection
     if float(mask.max()) < .05:
         return frame
@@ -278,11 +289,14 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
         # Keep the native face geometry. A moderate-range bilateral filter
         # removes small fluctuations without merging unrelated features.
         # Never use the previous heavily downscaled Gaussian face layer.
-        smooth=bilateral(region,9,16+18*skin_strength,3+5*skin_strength)
-        if skin_strength>.65:
-            extra=(skin_strength-.65)/.35
-            second=bilateral(smooth,9,19,6)
-            smooth=cv2.addWeighted(smooth,1-extra,second,extra,0)
+        smooth=bilateral(region,9,20+32*skin_strength,3+5*skin_strength)
+        # Stronger frequency separation at high settings. Smooth fine skin
+        # texture without smearing the large structural edges in the mask.
+        if skin_strength>.35:
+            extra=(skin_strength-.35)/.65
+            sigma=max(1.1,min(5.,min(w,h)*.022))
+            soft=cv2.GaussianBlur(smooth,(0,0),sigma)
+            smooth=cv2.addWeighted(smooth,1-.70*extra,soft,.70*extra,0)
         # Bound local pixel changes even at 100%; large dark/light features
         # cannot disappear into the surrounding skin.
         delta=np.clip(smooth.astype(np.float32)-original,-20.,20.)
@@ -290,7 +304,7 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
     if tone_strength:
         lab=cv2.cvtColor(np.rint(np.clip(revised,0,255)).astype(np.uint8),cv2.COLOR_BGR2LAB)
         lum=lab[:,:,0]
-        even=bilateral(lum,9,12+8*tone_strength,4+4*tone_strength)
+        even=bilateral(lum,9,16+18*tone_strength,4+4*tone_strength)
         change=np.clip(even.astype(np.float32)-lum.astype(np.float32),-10.,10.)
         new_lum=np.rint(np.clip(lum.astype(np.float32)+change,0,255)).astype(np.uint8)
         updated=lab.copy()
@@ -299,6 +313,12 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float,
         after_bgr=cv2.cvtColor(updated,cv2.COLOR_LAB2BGR).astype(np.float32)
         revised += np.clip(after_bgr-before_bgr,-12.,12.)*(mask*tone_strength*.6)[:,:,None]
     revised=np.rint(np.clip(revised,0,255)).astype(np.uint8)
+    if stats is not None:
+        changed=np.max(np.abs(revised.astype(np.float32)-original),axis=2)>=2
+        pixels=int(np.count_nonzero(changed))
+        if pixels:
+            stats["regions"]+=1
+            stats["pixels"]+=pixels
     frame[y:y+h, x:x+w] = revised
     return frame
 
@@ -320,6 +340,9 @@ class VideoProcessor:
         self.boxes = []
         self.missed = 0
         self.faces_seen = 0
+        self.frames_with_faces=0
+        self.frames_retouched=0
+        self.retouch_stats={"regions":0,"pixels":0}
         self.previous_small = None
         self.last_detection = -100
 
@@ -352,16 +375,20 @@ class VideoProcessor:
                         self.boxes = []
             if self.boxes:
                 self.faces_seen += len(self.boxes)
+                self.frames_with_faces+=1
         result = smart_colors(
             frame, cv2, np,
             self.options["colors"] if self.options["smart"] else 0,
             self.options["clarity"] if self.options["smart"] else 0,
         )
         if self.options["beauty"]:
+            prior=self.retouch_stats["regions"]
             for box in self.boxes:
                 result = beauty_face(result, box, cv2, np,
                                      self.options["skin"], self.options["tone"],
-                                     bilateral=self.bilateral)
+                                     bilateral=self.bilateral,stats=self.retouch_stats)
+            if self.retouch_stats["regions"]>prior:
+                self.frames_retouched+=1
         self.frame_index += 1
         return result
 
@@ -455,7 +482,7 @@ def process_clip(
                     last_report = fraction
                     if report:
                         report(
-                            f"Face Beauty / Smart Colors: {frames}/{total} кадров",
+                            f"Ретушь: {processor.frames_retouched}/{frames} кадров изменено · лица {processor.frames_with_faces}/{frames}",
                             58 + min(3, int(3 * frames / total)),
                         )
             decoder_proc.stdout.close()
@@ -471,11 +498,15 @@ def process_clip(
         if not out.is_file() or out.stat().st_size < 500:
             raise RuntimeError("Face Beauty не сформировал видео.")
         info = {"frames": frames, "faces_detected_frames": processor.faces_seen,
+                "frames_with_faces":processor.frames_with_faces,
+                "frames_retouched":processor.frames_retouched,
+                "retouched_regions":processor.retouch_stats["regions"],
                 "opencl_bilateral_used":processor.bilateral.used,
                 "opencl_device":processor.bilateral.device if processor.bilateral.used else ""}
         print(
-            f"[beauty] Completed {frames} frames; face regions processed in "
-            f"{processor.faces_seen} frames (approximate count).",
+            f"[beauty] Completed {frames} frames; detected faces on "
+            f"{processor.frames_with_faces} frames; visibly changed "
+            f"{processor.frames_retouched} frames (>=2/255 pixel change).",
             flush=True,
         )
         return out, info
@@ -501,4 +532,6 @@ def process_preview_image(path: Path, job: dict, cache_dir: Path) -> dict:
     updated = processor.process(image)
     if not cv2.imwrite(str(path), updated, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
         raise RuntimeError("Не удалось сохранить миниатюру после ретуши.")
-    return {"enabled": True, "faces": processor.faces_seen}
+    return {"enabled": True, "faces": processor.faces_seen,
+            "retouched_regions":processor.retouch_stats["regions"],
+            "changed_pixels":processor.retouch_stats["pixels"]}
