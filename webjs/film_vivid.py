@@ -42,6 +42,70 @@ def skin_weight(rgb):
     return (1-smooth(distance/.105))*smooth((sat-.07)/.18)*(1-smooth((sat-.70)/.27))
 
 
+CINEMA_DEFAULTS={"hdr":80,"exposure":75,"clarity":80,"sharpness":85,"warmth":65,"cool":70}
+
+def cinematic_values(job):
+    raw=job.get("cinematic_values") or {}
+    if not isinstance(raw,dict):
+        raise ValueError("Некорректные настройки Cinematic Look.")
+    result={}
+    for key,default in CINEMA_DEFAULTS.items():
+        value=raw.get(key,default)
+        if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
+            raise ValueError("Некорректный параметр Cinematic Look: "+key)
+        result[key]=max(0,min(100,float(value)))
+    return result
+
+
+def cinematic_job(job,source,start,end,top=0,bottom=0):
+    """Fixed grade per scene: sample exposure once, avoid per-frame flicker."""
+    if job.get("cinematic_enabled") is not True:
+        return job
+    c=cinematic_values(job)
+    darkness=.45
+    try:
+        import cv2
+        import numpy as np
+        cap=cv2.VideoCapture(str(source))
+        medians=[]
+        try:
+            for fraction in (.15,.35,.5,.65,.85):
+                cap.set(cv2.CAP_PROP_POS_MSEC,(start+(end-start)*fraction)*1000)
+                ok,frame=cap.read()
+                if not ok or frame is None:
+                    continue
+                h,w=frame.shape[:2]
+                active=frame[max(0,top):h-max(0,bottom),w//8:w-w//8]
+                if not active.size:
+                    continue
+                gray=cv2.cvtColor(cv2.resize(active,(160,90)),cv2.COLOR_BGR2GRAY)
+                if float(np.percentile(gray,90))>24:
+                    medians.append(float(np.percentile(gray,50)))
+        finally:
+            cap.release()
+        if medians:
+            darkness=max(0,min(1,(112-float(np.median(medians)))/90))
+    except (ImportError,RuntimeError,ValueError,OSError) as exc:
+        print("[cinematic] Exposure sampling unavailable: "+str(exc)[:180],flush=True)
+    lift=c["exposure"]/100
+    hdr=c["hdr"]/100
+    values={
+        "brightness":round(2+lift*(4+12*darkness),1),
+        "gamma":round(100+lift*(12+44*darkness)),
+        "contrast":round(106+22*hdr*(1-.55*darkness)),
+        "saturation":round(105+16*hdr),
+        "skin":round(5+11*lift),
+        "shadows":round(4+lift*(9+25*darkness)),
+        "highlights":round(8+12*hdr),
+        "temperature":0,"tint":0,"clarity":c["clarity"],
+        "sharpness":c["sharpness"],"denoise":18,"chroma_noise":25,
+        "deblock":25,"detail_protect":80,
+    }
+    return {**job,"vivid_enabled":True,"vivid_values":values,
+            "cinematic_values":c,
+            "grade_adaptation":f"Cinematic SDR: экспозиция сцены, гамма {values['gamma']/100:.2f}"}
+
+
 def grade_rgb(rgb,g):
     # Luma-based tone curve with fixed endpoints, rather than a hard
     # brightness offset; this keeps highlight and black headroom.
@@ -62,6 +126,16 @@ def grade_rgb(rgb,g):
     tint=g["tint"]/100*.055
     offsets=(warmth+tint/2,-tint,-warmth+tint/2)
     adjusted=[clip(v+off*4*v*(1-v)) for v,off in zip(adjusted,offsets)]
+    if "cinema_warmth" in g:
+        # Split toning with a soft skin mask: cool low luminance, warm skin
+        # and bright midtones without tinting absolute black or white.
+        skin=skin_weight(rgb)
+        shadow=(1-smooth((l-.10)/.48))*(1-.82*skin)
+        mid=smooth((l-.12)/.28)*(1-smooth((l-.76)/.24))
+        warm=g["cinema_warmth"]/100*.075*mid*(.28+.72*skin)
+        cool=g["cinema_cool"]/100*.105*shadow
+        offsets=(warm-cool,.25*warm+.37*cool,-.65*warm+.8*cool)
+        adjusted=[clip(v+off*4*v*(1-v)) for v,off in zip(adjusted,offsets)]
     hue,sat,value=colorsys.rgb_to_hsv(*adjusted)
     return colorsys.hsv_to_rgb(hue,clip(sat*g["saturation"]/100),value)
 
@@ -107,6 +181,9 @@ def vivid_filters(job):
     if job.get("vivid_enabled") is not True:
         return []
     g=validate(job.get("vivid_values",{}))
+    if job.get("cinematic_enabled") is True:
+        c=cinematic_values(job)
+        g.update(cinema_warmth=c["warmth"],cinema_cool=c["cool"])
     # Cleanup and sharpness do not affect LUT generation or cache identity.
     color_values={k:value for k,value in g.items()
                   if k not in ("clarity","sharpness","denoise","chroma_noise","deblock","detail_protect")}
