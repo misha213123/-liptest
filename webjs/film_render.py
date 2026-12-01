@@ -42,6 +42,7 @@ from film_captions import save_ass, STYLES, validate as validate_caption_style
 from film_transcript_cache import transcribe_cached, cached_episode_excerpt
 from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_pro_color import pro_filters
+from film_vivid import vivid_filters
 from film_aniflow import scaling_filter, preflight as aniflow_preflight, gpu_command, uses_aniflow
 from film_beauty import (
     settings as beauty_settings, active as beauty_active,
@@ -880,6 +881,9 @@ def render(job: dict) -> dict:
     vf.extend(clean_post if clean_hd else color_filters(job, ai_enabled=ai_enabled))
     # Professional color is applied to the foreground before captions.
     vf.extend(pro_filters(job))
+    # Keep Video2X's input ungraded; color is added once after AI.
+    if not ai_enabled:
+        vf.extend(vivid_filters(job))
     if fps_choice != "source" and rife_multiplier == 1 and not optical and not detail_requested and not video2x_native:
         vf.append(f"fps={int(fps)}")
     caption_count = 0
@@ -1029,6 +1033,9 @@ def render(job: dict) -> dict:
             final_filters.append(interpolator or f"fps={target_fps}")
             if interpolator:
                 print(f"[motion] Post-Video2X FFmpeg motion interpolation {enhanced_info['fps']:.2f} → {target_fps} FPS.", flush=True)
+        final_filters.extend(vivid_filters(job))
+        if job.get("vivid_enabled") is True:
+            print("[vivid] Color and skin-tone lift applied after Video2X.",flush=True)
         if caption_count and not blur_enabled:
             final_filters.append(_ass_filter(ass))
         if final_filters or job.get("video2x_only") is True:

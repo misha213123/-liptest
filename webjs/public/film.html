@@ -554,7 +554,7 @@
         <p class="hint">При одинаковом формате кадра и холста (например 5:4) весь очищенный исходник помещается в холст без растягивания, а свободные поля размываются. При разных форматах сохраняется выбранное кадрирование.</p>
         <div class="card" style="margin:18px 0 0;border-color:#94613a;background:#32241e">
           <h2>Video2X · AI 4K</h2>
-          <p class="hint">Один движок улучшения вместо цветовых фильтров, LUT, CAS и Aniflow. Исходные цвета сохраняются. Video2X работает локально через Vulkan, без API.</p>
+          <p class="hint">Video2X — основной движок AI-детализации. Ниже отдельная цветокоррекция Vivid 8K Look. Всё локально, без API.</p>
           <label for="video2xModel">Модель улучшения</label>
           <select id="video2xModel">
             <option value="realesrgan-plus" selected>Real-ESRGAN Plus · фильмы и сериалы (x4)</option>
@@ -565,6 +565,26 @@
           <button type="button" class="secondary" id="video2xTest">Тест Video2X · первые 5 секунд отрезка</button>
           <p id="video2xStatus" class="hint" role="status">Для оценки AI используй короткий тест или полный рендер. Обычная миниатюра показывает только кадрирование и оформление, без Video2X.</p>
           <p class="hint">Установка: официальный CLI 6.4.0 через scripts/install-video2x.ps1. <a href="https://github.com/k4yt3x/video2x" target="_blank" rel="noopener">Video2X на GitHub</a>. Если GPU-обработка не завершится, задача покажет ошибку, а не подменит результат обычным апскейлом.</p>
+        </div>
+        <div class="card" style="margin:14px 0 0;border-color:#94613a;background:#32241e">
+          <h2>Vivid 8K Look · цвет и свет</h2>
+          <label class="toggle"><input id="vividEnabled" type="checkbox" checked> Включить Vivid 8K Look</label>
+          <p class="hint">Живая цветокоррекция после Video2X, без дополнительных AI-запросов. Осветление кожи действует по оттенку, не распознаёт людей и может затронуть похожие цвета фона. Эффект SDR, не настоящее 8K.</p>
+          <div class="grid2" style="margin-top:10px">
+            <div><label for="vividBrightness">Яркость <strong id="vividBrightnessVal">4.5</strong></label><input id="vividBrightness" type="range" min="-20" max="25" step="0.5" value="4.5"></div>
+            <div><label for="vividContrast">Контраст <strong id="vividContrastVal">120</strong></label><input id="vividContrast" type="range" min="50" max="180" step="1" value="120"></div>
+            <div><label for="vividSaturation">Насыщенность <strong id="vividSaturationVal">130</strong></label><input id="vividSaturation" type="range" min="50" max="200" step="1" value="130"></div>
+            <div><label for="vividGamma">Гамма <strong id="vividGammaVal">109</strong></label><input id="vividGamma" type="range" min="60" max="160" step="1" value="109"></div>
+            <div><label for="vividSkin">Осветление оттенков кожи <strong id="vividSkinVal">12</strong></label><input id="vividSkin" type="range" min="0" max="40" step="1" value="12"></div>
+            <div><label for="vividShadows">Осветление теней <strong id="vividShadowsVal">15</strong></label><input id="vividShadows" type="range" min="0" max="40" step="1" value="15"></div>
+            <div><label for="vividHighlights">Смягчение светов <strong id="vividHighlightsVal">20</strong></label><input id="vividHighlights" type="range" min="0" max="40" step="1" value="20"></div>
+            <div><label for="vividTemperature">Температура <strong id="vividTemperatureVal">0</strong></label><input id="vividTemperature" type="range" min="-100" max="100" step="1" value="0"></div>
+            <div><label for="vividTint">Tint · зелёный / пурпурный <strong id="vividTintVal">0</strong></label><input id="vividTint" type="range" min="-100" max="100" step="1" value="0"></div>
+            <div><label for="vividClarity">Микроконтраст <strong id="vividClarityVal">15</strong></label><input id="vividClarity" type="range" min="0" max="100" step="1" value="15"></div>
+            <div><label for="vividSharp">Резкость <strong id="vividSharpVal">15</strong></label><input id="vividSharp" type="range" min="0" max="100" step="1" value="15"></div>
+          </div>
+          <div class="grid2" style="margin-top:12px"><button type="button" class="secondary" id="vividReset">Сбросить Vivid 8K</button><button type="button" class="secondary" id="vividNeutral">Нейтральные цвета</button></div>
+          <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть в миниатюре не запускается. Резкость и микроконтраст по умолчанию мягкие, чтобы не перешарпить AI-детали.</p>
         </div>
       </section>
       <section class="card studio-actions" aria-label="Рендер и очередь">
@@ -616,8 +636,8 @@
           </div>
         </div>
         <div class="grid2" style="margin-top:10px">
-          <button id="beforeColorBtn" type="button" class="secondary" hidden>До обработки</button>
-          <button id="afterColorBtn" type="button" hidden>После обработки</button>
+          <button id="beforeColorBtn" type="button" class="secondary">До цвета</button>
+          <button id="afterColorBtn" type="button">После цвета</button>
         </div>
         <button id="previewBtn" type="button" class="secondary" style="width:100%;margin-top:10px">Обновить кадр с фильтрами</button>
         <div id="previewStatus" class="status muted" role="status">Выбери кадр и перетащи субтитры мышкой прямо по миниатюре. Размер и регистр настраиваются слева. Текст до распознавания речи — пример.</div>
@@ -835,9 +855,45 @@ function updateSize(){
 ['size','ratio','fps'].forEach(id=>{
   $(id).onchange=()=>{updateSize();if(id==='ratio')scheduleFilmPreview()}
 });
+
+const vividControls={"vividBrightness":["Яркость",-20,25,4.5,0.5],"vividContrast":["Контраст",50,180,120,1],"vividSaturation":["Насыщенность",50,200,130,1],"vividGamma":["Гамма",60,160,109,1],"vividSkin":["Осветление оттенков кожи",0,40,12,1],"vividShadows":["Осветление теней",0,40,15,1],"vividHighlights":["Смягчение светов",0,40,20,1],"vividTemperature":["Температура",-100,100,0,1],"vividTint":["Tint · зелёный / пурпурный",-100,100,0,1],"vividClarity":["Микроконтраст",0,100,15,1],"vividSharp":["Резкость",0,100,15,1]};
+const vividKeys={"vividBrightness":"brightness","vividContrast":"contrast","vividSaturation":"saturation","vividGamma":"gamma","vividSkin":"skin","vividShadows":"shadows","vividHighlights":"highlights","vividTemperature":"temperature","vividTint":"tint","vividClarity":"clarity","vividSharp":"sharpness"};
+function refreshVivid(){
+  for(const id of Object.keys(vividControls)){
+    const value=Number($(id).value);
+    $(id).disabled=!$('vividEnabled').checked;
+    $(id+'Val').textContent=id==='vividGamma'?(value/100).toFixed(2):['vividTemperature','vividTint'].includes(id)?String(value):(value>0&&id==='vividBrightness'?'+':'')+value+'%';
+  }
+}
+function resetVivid(neutral=false){
+  $('vividEnabled').checked=true;
+  for(const [id,spec] of Object.entries(vividControls)){
+    $(id).value=neutral?(['vividGamma','vividContrast','vividSaturation'].includes(id)?100:0):spec[3];
+  }
+  refreshVivid();
+}
+function updateVividPreview(){
+  refreshVivid();
+  showProcessed=true;
+  $('beforeColorBtn').classList.add('secondary');
+  $('afterColorBtn').classList.remove('secondary');
+  showEditableFrame();
+  scheduleFilmPreview();
+}
+$('vividEnabled').onchange=updateVividPreview;
+for(const id of Object.keys(vividControls)){
+  $(id).oninput=()=>{refreshVivid();scheduleFilmPreview();};
+  $(id).onchange=updateVividPreview;
+}
+$('vividReset').onclick=()=>{resetVivid();updateVividPreview();};
+$('vividNeutral').onclick=()=>{resetVivid(true);updateVividPreview();};
+refreshVivid();
+
 function imageSettings(){
   return {
     video2x_only:true,video2x_upscale:$('video2xModel').value,video2x_rife:1,
+    vivid_enabled:$('vividEnabled').checked,
+    vivid_values:Object.fromEntries(Object.entries(vividKeys).map(([id,key])=>[key,Number($(id).value)])),
     clean_hd:false,enhance:false,remove_grain:0,remove_blur:0,
     face_beauty:false,smart_colors:false,ai_detail_restore:false,ai_detail_preview:false
   };
@@ -1155,6 +1211,7 @@ async function loadFilmPreview(){
         : 'Обрезка по центру. ')+
       (payload.blur_background?'Полосы: '+(result.letterbox_top||0)+' / '+(result.letterbox_bottom||0)+' px. ':'')+
       (result.grade_adaptation?result.grade_adaptation+'. ':'')+
+      (payload.vivid_enabled?'Vivid: цветокоррекция применена. ':'Цветокоррекция выключена. ')+
       'Миниатюра без AI-улучшения Video2X. '+
       'Субтитры на JPG — пример оформления.');
   }catch(err){
@@ -1613,7 +1670,7 @@ const fullPresetFields=[
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionSize',
   'captionCase','captionPosition','captionOffset',
-  'previewPosition','video2xModel'
+  'previewPosition','video2xModel','vividEnabled',...Object.keys(vividControls)
 ];
 function readFullPresets(){
   try{
@@ -1646,6 +1703,7 @@ function restoreFullPreset(settings){
   if(!settings||settings.version!==1||!settings.controls)return false;
   // Preserve old layout/caption presets; obsolete enhancement fields are ignored.
   $('video2xModel').value='realesrgan-plus';
+  resetVivid();$('vividEnabled').checked=false;
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
     if(el.type==='checkbox'){
@@ -1665,7 +1723,7 @@ function restoreFullPreset(settings){
   $('previewPositionLabel').textContent=$('previewPosition').value+'%';
   const offset=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(offset>0?'+':'')+offset.toFixed(2)+' с';
-  $('video2xModel').onchange();refreshFontList();
+  $('video2xModel').onchange();refreshVivid();refreshFontList();
   showProcessed=true;
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');
