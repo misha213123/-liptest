@@ -326,3 +326,45 @@ def save_ass(
     )
     Path(path).write_text(content, encoding="utf-8")
     return count
+
+
+def append_title(ass_path: Path, width: int, height: int, duration: float,
+                 job: dict, font_family: str = "") -> bool:
+    """Independent static overlay, sharing the existing final libass pass."""
+    if job.get("title_enabled") is not True:
+        return False
+    raw=str(job.get("title_text") or "")[:300]
+    lines=[clean_text(line) for line in raw.splitlines()[:6]]
+    if not any(lines):
+        return False
+    style=str(job.get("title_style") or "bold")
+    if style not in STYLES:
+        raise ValueError("Неизвестный шаблон верхнего текста.")
+    size=caption_size(job.get("title_size",80))
+    case=caption_letter_case(job.get("title_case","source"))
+    x=float(job.get("title_x",50))
+    y=float(job.get("title_y",15))
+    if not all(math.isfinite(v) and 5<=v<=95 for v in (x,y)):
+        raise ValueError("Положение текста должно быть от 5 до 95%.")
+    if not math.isfinite(duration) or duration<=0:
+        raise ValueError("Неверная длительность верхнего текста.")
+    content,_=subtitle_ass([],width,height,style,78,size_percent=size,
+                           letter_case=case,font_family=font_family)
+    style_line=next(line for line in content.splitlines() if line.startswith("Style: Default,"))
+    # Align to the centre of the text block; the browser uses the same anchor.
+    fields=style_line.split(",")
+    fields[0]="Style: TopTitle"
+    fields[18]="5"
+    fields[21]="0"
+    title_style=",".join(fields)
+    if ass_path.is_file():
+        existing=ass_path.read_text(encoding="utf-8")
+    else:
+        existing,_=subtitle_ass([],width,height)
+    existing=existing.replace("\n[Events]\n","\n"+title_style+"\n\n[Events]\n",1)
+    value=r"\N".join(apply_caption_case(line,case,STYLES[style]["uppercase"]) for line in lines)
+    # No karaoke or fade: the title is visible throughout the selected clip.
+    pos=r"{\an5\q0\pos("+str(round(width*x/100))+","+str(round(height*y/100))+")}"
+    event=f"Dialogue: 1,{stamp(0)},{stamp(duration)},TopTitle,,0,0,0,,{pos}{value}"
+    ass_path.write_text(existing.rstrip()+"\n"+event+"\n",encoding="utf-8")
+    return True
