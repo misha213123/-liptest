@@ -1918,6 +1918,8 @@ except Exception as e:
             return json(res, 200, { ok: true,
               face_detected: !!details.face_detected,
               ai_preview: !!details.ai_preview,
+              beauty: {enabled:!!details.beauty?.enabled,faces:Number(details.beauty?.faces)||0,
+                retouched_regions:Number(details.beauty?.retouched_regions)||0,changed_pixels:Number(details.beauty?.changed_pixels)||0},
               at: details.at,
               grade_adaptation: String(details.grade_adaptation||'').slice(0,200),
               width: details.width, height: details.height,
