@@ -175,19 +175,28 @@ def beauty_face(frame, box, cv2, np, skin_strength: float, tone_strength: float)
     mask = (ellipse.astype(np.float32) / 255.0) * skin.astype(np.float32)
     feather = max(2.0, min(w, h) * .035)
     mask = cv2.GaussianBlur(mask, (0, 0), feather)
+    # Feathered skin mask must not bleed back into the protected eye/lip regions.
+    mask[int(.26*h):int(.44*h), int(.18*w):int(.82*w)] = 0
+    mask[int(.76*h):int(.85*h), int(.30*w):int(.70*w)] = 0
     if float(mask.max()) < .05:
         return frame
 
     original = region.astype(np.float32)
     revised = original
     if skin_strength:
-        # Edge-aware bilateral blur retains the stronger mouth/hair boundary.
-        smoothed = cv2.bilateralFilter(
-            region, d=9,
-            sigmaColor=35 + 65 * skin_strength,
-            sigmaSpace=6 + 10 * skin_strength,
-        ).astype(np.float32)
-        blend = (mask * (.18 + .78 * skin_strength))[:, :, None]
+        # Low-resolution edge-aware skin smoothing is fast even on a large
+        # close-up. At maximum strength, also remove fine texture using a
+        # broad low-frequency layer. Original features remain outside the mask.
+        factor = max(.25, min(1., 160. / max(w,h)))
+        small = cv2.resize(region, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA) if factor < 1 else region
+        smooth = cv2.bilateralFilter(small, d=7, sigmaColor=30+90*skin_strength,
+                                     sigmaSpace=4+12*skin_strength)
+        if skin_strength > .45:
+            extra = (skin_strength-.45)/.55
+            low = cv2.GaussianBlur(smooth,(0,0),max(1.,min(small.shape[:2])*(.018+.045*extra)))
+            smooth = cv2.addWeighted(smooth,1-extra,low,extra,0)
+        smoothed = cv2.resize(smooth,(w,h),interpolation=cv2.INTER_LINEAR).astype(np.float32)
+        blend = (mask * skin_strength)[:, :, None]
         revised = revised * (1 - blend) + smoothed * blend
     if tone_strength:
         lab = cv2.cvtColor(np.clip(revised, 0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB)
@@ -300,8 +309,8 @@ def process_clip(
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
         "-f", "rawvideo", "-pixel_format", "bgr24",
         "-video_size", f"{width}x{height}", "-framerate", f"{fps:.7f}",
-        "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "fast",
-        "-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "ultrafast",
+        "-crf", "0", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         str(out),
     ]
     print(

@@ -603,6 +603,15 @@
           <div class="grid2" style="margin-top:12px"><button type="button" class="secondary" id="vividReset">Сбросить Vivid 8K</button><button type="button" class="secondary" id="vividNeutral">Нейтральные цвета</button></div>
           <p class="hint">Ползунки обновляют стоп-кадр. Кнопки «До цвета / После цвета» сравнивают один и тот же кадр; нейросеть в миниатюре не запускается. Шум и артефакты убираются на исходном разрешении до апскейла. Защита деталей уменьшает пространственное сглаживание; это не нейросеть. Миниатюра показывает пространственную очистку, межкадровая работает только при рендере. Для отключения всех новых эффектов поставь шум, цветной шум и артефакты в 0%.</p>
         </div>
+        <div style="margin-top:14px;padding:14px;border:1px solid #6d4730;border-radius:12px">
+          <h3>Face Beauty · гладкая кожа лица</h3>
+          <label class="toggle"><input id="faceBeautyEnabled" type="checkbox"> Включить ретушь лиц</label>
+          <div class="grid2" style="margin-top:12px">
+            <div><label for="faceSmooth">Сглаживание кожи <strong id="faceSmoothVal">100%</strong></label><input id="faceSmooth" type="range" min="0" max="100" step="1" value="100"></div>
+            <div><label for="faceTone">Выравнивание тона <strong id="faceToneVal">60%</strong></label><input id="faceTone" type="range" min="0" max="100" step="1" value="60"></div>
+          </div>
+          <p class="hint">100% — сильное сглаживание, вплоть до фарфорового эффекта. Маска защищает глаза и губы. Обрабатываются обнаруженные лица, а не весь кадр. Работает независимо от Vivid и Video2X; добавляет отдельный локальный этап рендера.</p>
+        </div>
       </section>
       <section class="card studio-actions" aria-label="Рендер и очередь" id="renderStudio">
         <h2>Рендер и готовые ролики</h2>
@@ -956,6 +965,19 @@ for(const id of Object.keys(vividControls)){
 $('vividReset').onclick=()=>{resetVivid();updateVividPreview();};
 $('vividNeutral').onclick=()=>{resetVivid(true);updateVividPreview();};
 refreshVivid();
+function refreshFaceBeauty(){
+  const enabled=$('faceBeautyEnabled').checked;
+  for(const id of ['faceSmooth','faceTone']){
+    $(id).disabled=!enabled;
+    $(id+'Val').textContent=$(id).value+'%';
+  }
+}
+$('faceBeautyEnabled').onchange=()=>{refreshFaceBeauty();updateVividPreview()};
+for(const id of ['faceSmooth','faceTone']){
+  $(id).oninput=()=>{refreshFaceBeauty();scheduleFilmPreview()};
+  $(id).onchange=()=>{refreshFaceBeauty();updateVividPreview()};
+}
+refreshFaceBeauty();
 
 function imageSettings(){
   return {
@@ -963,7 +985,8 @@ function imageSettings(){
     vivid_enabled:$('vividEnabled').checked,
     vivid_values:Object.fromEntries(Object.entries(vividKeys).map(([id,key])=>[key,Number($(id).value)])),
     clean_hd:false,enhance:false,remove_grain:0,remove_blur:0,
-    face_beauty:false,smart_colors:false,ai_detail_restore:false,ai_detail_preview:false
+    face_beauty:$('faceBeautyEnabled').checked,beauty_skin:Number($('faceSmooth').value),beauty_tone:Number($('faceTone').value),
+    smart_colors:false,ai_detail_restore:false,ai_detail_preview:false
   };
 }
 function refreshVideo2x(){
@@ -1861,7 +1884,7 @@ const fullPresetFields=[
   'blurBackground','canvasRatio','letterboxTrim','blurStrength',
   'captions','captionFont','captionWords','captionNoPunctuation','captionCensor','captionSize',
   'captionCase','captionPosition','captionOffset',
-  'previewPosition','video2xEnabled','video2xModel','vividEnabled',...Object.keys(vividControls)
+  'previewPosition','video2xEnabled','video2xModel','vividEnabled','faceBeautyEnabled','faceSmooth','faceTone',...Object.keys(vividControls)
 ];
 function readFullPresets(){
   try{
@@ -1898,6 +1921,7 @@ function restoreFullPreset(settings){
   // a saved AI choice must never enable a costly model automatically.
   $('video2xEnabled').checked=['realesrgan-plus','realesr-animevideov3'].includes(settings.controls.video2xModel);
   resetVivid();$('vividEnabled').checked=false;
+  $('faceBeautyEnabled').checked=false;$('faceSmooth').value='100';$('faceTone').value='60';
   $('captionCensor').checked=true;
   for(const id of fullPresetFields){
     const el=$(id),value=settings.controls[id];
@@ -1918,7 +1942,7 @@ function restoreFullPreset(settings){
   $('previewPositionLabel').textContent=$('previewPosition').value+'%';
   const offset=Number($('captionOffset').value);
   $('captionOffsetValue').textContent=(offset>0?'+':'')+offset.toFixed(2)+' с';
-  refreshVideo2x();refreshVivid();refreshFontList();
+  refreshVideo2x();refreshVivid();refreshFaceBeauty();refreshFontList();
   showProcessed=true;
   $('beforeColorBtn').classList.add('secondary');
   $('afterColorBtn').classList.remove('secondary');

@@ -1014,7 +1014,7 @@ def render(job: dict) -> dict:
     ]
     motion_temp = out / "motion_native.mkv"
     try:
-        if optical and not ai_enabled and not detail_requested and not beauty_enabled:
+        if optical and not ai_enabled and not detail_requested:
             # Keep expensive native motion estimation separate from scaling,
             # LUT, blur composition and libass. Lossless FFV1 preserves detail.
             motion_filter = optical_motion_filter(metadata["fps"], fps, True, turbo)
@@ -1023,8 +1023,8 @@ def render(job: dict) -> dict:
                                           "tpad=stop_mode=clone:stop_duration=0.25"]
             first_cmd = [
                 FFMPEG, "-hide_banner", "-y", "-nostdin", "-filter_threads", "1",
-                "-ss", str(start), "-i", str(source), "-t", str(duration),
-                "-map", "0:v:0", "-an", "-vf", ",".join(first_filters),
+                *(["-i",str(beauty_source)] if beauty_enabled else ["-ss",str(start),"-i",str(source)]),
+                "-t", str(duration), "-map", "0:v:0", "-an", "-vf", ",".join(first_filters),
                 "-c:v", "ffv1", "-threads:v", "4" if turbo else "2", str(motion_temp),
             ]
             progress("Этап 1/2: плавность 60 FPS на исходном разрешении", 62)

@@ -19,7 +19,7 @@ from film_filters import color_filters, clean_hd_filters, adapt_grade
 from film_pro_color import pro_filters
 from film_vivid import vivid_filters, vivid_cleanup_filters
 from film_aniflow import scaling_filter, preflight as aniflow_preflight
-from film_beauty import process_preview_image
+from film_beauty import process_preview_image, settings as beauty_settings, active as beauty_active
 from film_ai_detail import restore_preview_frame, ai_source_dimensions
 
 
@@ -111,16 +111,24 @@ def render_preview(job: dict, output: Path) -> dict:
     enhanced_filters.extend(vivid_filters(job))
     output.parent.mkdir(parents=True, exist_ok=True)
     before = output.with_name(output.stem + "_before.jpg")
-    for filename, filters in ((before, base_filters), (output, enhanced_filters)):
-        run([
-            FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin",
-            "-ss", str(frame_time), "-i", str(source), "-frames:v", "1",
-            "-vf", ",".join(filters), "-q:v", "1", str(filename)
-        ], timeout=75)
-        if not filename.exists() or filename.stat().st_size < 500:
-            raise RuntimeError("FFmpeg не смог сформировать миниатюру.")
-    # Reuse the real pixel processor on preview, never fake it with CSS.
-    beauty = process_preview_image(output, job, ROOT / "output" / "film_models")
+    beauty = {"enabled": False, "faces": 0}
+    native = output.with_name(output.stem+"_beauty_native.png")
+    try:
+        # Retouch the source frame before cropping and grading, just like
+        # the video render. Original comparison remains untouched.
+        if beauty_active(beauty_settings(job)):
+            run([FFMPEG,"-hide_banner","-loglevel","error","-y","-nostdin",
+                 "-ss",str(frame_time),"-i",str(source),"-frames:v","1",
+                 "-threads:v","1",str(native)],timeout=45)
+            beauty = process_preview_image(native,job,ROOT/"output"/"film_models")
+        for filename,filters in ((before,base_filters),(output,enhanced_filters)):
+            input_args = ["-i",str(native)] if filename==output and native.is_file() else ["-ss",str(frame_time),"-i",str(source)]
+            run([FFMPEG,"-hide_banner","-loglevel","error","-y","-nostdin",
+                 *input_args,"-frames:v","1","-vf",",".join(filters),"-q:v","1",str(filename)],timeout=75)
+            if not filename.exists() or filename.stat().st_size<500:
+                raise RuntimeError("FFmpeg не смог сформировать миниатюру.")
+    finally:
+        native.unlink(missing_ok=True)
     if neural_preview:
         # Show the AI result at the actual 1080p export dimensions instead
         # of throwing away restored detail by shrinking to the source size.

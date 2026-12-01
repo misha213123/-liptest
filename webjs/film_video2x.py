@@ -132,7 +132,7 @@ def only_settings(job: dict) -> dict:
     clean.update(clean_hd=False,enhance=False,remove_grain=0,remove_blur=0,
                  pro_color=False,aniflow_mode="off",aniflow_deband=False,
                  ai_detail_restore=False,ai_detail_preview=False,
-                 face_beauty=False,smart_colors=False,video2x_rife=1)
+                 face_beauty=job.get('face_beauty') is True,smart_colors=False,video2x_rife=1)
     return clean
 
 
