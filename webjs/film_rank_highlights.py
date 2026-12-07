@@ -30,7 +30,7 @@ def speech_units(words, duration):
         nxt = duration if last else b.words[i+1][0]
         gap = max(0, nxt-end)
         punctuation = word.rstrip('»"”’)').endswith(('.', '!', '?', '…'))
-        safe = gap >= .8 or (punctuation and gap >= .4) or (last and gap >= .25)
+        safe = gap >= 1.0 or (punctuation and gap >= .5) or (last and gap >= .35)
         # Keep long uninterrupted dialogue readable for the model but never
         # allow an artificial split to be used as a safe cut.
         if safe or last or (end-current[0][0] >= 7 and gap >= 0):
@@ -40,7 +40,7 @@ def speech_units(words, duration):
             units.append({
                 "id":len(units)+1, "start":round(a,3), "end":round(z,3),
                 "speech_start":current[0][0],"speech_end":end,
-                "start_safe":not units or units[-1]["end_safe"],
+                "start_safe":(not units or units[-1]["end_safe"]) and a <= current[0][0] and b.safe(a),
                 "end_safe":safe and b.safe(z),
                 "gap":round(gap,2), "text":" ".join(w for _,_,w in current),
             })
@@ -63,6 +63,8 @@ def verify_candidate(raw, units, minimum, maximum, require_mats):
         return None
     first,last=units[start],units[end]
     if not first["start_safe"] or not last["end_safe"]:
+        return None
+    if last["text"].rstrip('»"”’)').endswith(("?", "…")):
         return None
     a,z=first["start"],last["end"]
     if not minimum<=z-a<=maximum:

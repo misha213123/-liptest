@@ -1729,7 +1729,7 @@ function sameHighlightSource(){return highlightsSource===JSON.stringify(highligh
 function updateBatchButtons(){
   if($('rankPreviewCount'))refreshRankMiniature();
   const valid=sameHighlightSource()&&!highlightSearching;
-  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size;
+  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size+' · '+Math.round([...checkedHighlights].reduce((s,h)=>s+Number(h.end)-Number(h.start),0))+' с / '+$('rankTotal').value+' с';
   $('renderSelectedBtn').textContent='Рендер выбранных ('+checkedHighlights.size+')';
   $('renderSelectedBtn').disabled=busy||queueRunning||!valid||!checkedHighlights.size;
   $('renderAllBtn').disabled=busy||queueRunning||!valid||!foundHighlights.length;
@@ -2209,7 +2209,7 @@ rank_titles:rank.rank_titles,rank_direction:rank.rank_direction,rank_reveal:item
     const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);
     if(total>Number($('rankTotal').value)+.05)return status('renderStatus','Общая длина превышает лимит ТОП. Убери лишние сцены или увеличь лимит.');
     if(first.payload.captions&&first.payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить общий рендер?'))return;
-    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,rank_batch:$('rankBatch').checked,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];
+    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,rank_total_seconds:Number($('rankTotal').value),rank_batch:$('rankBatch').checked,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];
   }
   if(jobs.length>1&&jobs[0].payload.captions&&jobs[0].payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить пакетный рендер?'))return;
   queueRunning=true;queueCancelled=false;busy=true;

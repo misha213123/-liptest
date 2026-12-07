@@ -72,7 +72,7 @@ function rankingPage(html) {
     "  if(jobs.length>1&&$('rankCombine').checked){",
     "    const first=jobs[0]; const segments=jobs.map(({payload})=>({start:payload.start,end:payload.end,rank_reveal:payload.rank_reveal}));",
     "    if(first.payload.captions&&first.payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить общий рендер?'))return;",
-    "    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,rank_batch:$('rankBatch').checked,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];",
+    "    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,rank_total_seconds:Number($('rankTotal').value),rank_batch:$('rankBatch').checked,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];",
     "  }"
   ].join('\n'));
   html=html.replaceAll("fetch('/api/film/plans',","fetch('/api/film/plans?rank=1',").replaceAll("fetch('/api/film/plans?source='","fetch('/api/film/plans?rank=1&source='").replaceAll("fetch('/api/film/exports/open',","fetch('/api/film/exports/open?rank=1',");
@@ -140,6 +140,7 @@ function rankingPage(html) {
   replace("foundHighlights=data.highlights.slice(0,Number($('highlightCount').value)||8);selectedHighlight=null;","foundHighlights=data.highlights.slice(0,Number($('highlightCount').value)||8);selectedHighlight=null;");
   replace("    reason.textContent=h.reason;","    reason.textContent=h.reason+(h.mat_count?' · Мат: '+h.mat_count:'');");
   replace("    (data.local_count?' Локально дополнено: '+data.local_count+'.':'')+","    (Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+");
+  replace("  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size;","  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size+' · '+Math.round([...checkedHighlights].reduce((s,h)=>s+Number(h.end)-Number(h.start),0))+' с / '+$('rankTotal').value+' с';");
   return html;
 }
 module.exports = { rankingPage };

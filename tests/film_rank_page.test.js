@@ -16,6 +16,9 @@ test('rank page is isolated and retains Film Studio controls',()=>{
   assert.match(rank,/id="rankTitles"/);
   assert.match(rank,/id="rankCombine"/);
   assert.match(rank,/id="rankBatch"/);
+  assert.match(rank,/id="rankTotal"/);
+  assert.match(rank,/id="rankMats" type="checkbox" checked/);
+  assert.match(rank,/rank_total_seconds:Number/);
   assert.match(rank,/id="rankPreviewCount"/);
   assert.match(rank,/id="rankPreviewPlace"/);
   assert.match(rank,/<option value="10">10 мом\.<\/option>/);

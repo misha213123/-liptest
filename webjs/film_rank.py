@@ -118,11 +118,17 @@ def rank_render(job):
         sub = {**job, "start": start, "end": end, "rank_reveal": segment.get("rank_reveal")}
         ranking_options(sub)
         validated.append(sub)
+    limit = job.get('rank_total_seconds')
+    if limit is not None:
+        if type(limit) is not int or limit not in (60, 90, 120, 180):
+            raise ValueError('Некорректный лимит длительности ТОП.')
+        if sum(s['end']-s['start'] for s in validated) > limit+.05:
+            raise ValueError('Общая длительность превышает выбранный лимит ТОП.')
     if job.get('rank_batch') is True:
         from film_rank_batch import can_batch, render_batch
         if can_batch(job, validated):
             return render_batch(job, validated, root, canvas_filter_factory, publish_rank)
-        film.progress('Длинный или тяжёлый AI-режим: безопасный рендер по сценам', 0)
+        film.progress('Защита склеек: выбранные фильтры требуют отдельной обработки сцен', 0)
     parts = []
     results = []
     base_progress = film.progress
