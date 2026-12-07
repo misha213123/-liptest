@@ -15,6 +15,11 @@ test('rank page is isolated and retains Film Studio controls',()=>{
   assert.match(rank,/TOP Moments Studio/);
   assert.match(rank,/id="rankTitles"/);
   assert.match(rank,/id="rankCombine"/);
+  assert.match(rank,/id="rankBatch"/);
+  assert.match(rank,/id="rankPreviewCount"/);
+  assert.match(rank,/id="rankPreviewPlace"/);
+  assert.match(rank,/<option value="10">10 мом\.<\/option>/);
+  assert.ok(rank.indexOf('id="preview" class="preview"') < rank.indexOf('<div class="preview-compare-controls">'));
   assert.match(rank,/rankStudioVisualPresetsV1/);
   assert.doesNotMatch(rank,/filmStudioVisualPresetsV1/);
   assert.match(rank,/rankPlanUIV1/);

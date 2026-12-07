@@ -13,8 +13,8 @@ import film_render as film
 
 def ranking_options(job):
     titles = job.get("rank_titles")
-    if not isinstance(titles, list) or not 1 <= len(titles) <= 8:
-        raise ValueError("Рейтинг: от 1 до 8 строк.")
+    if not isinstance(titles, list) or not 1 <= len(titles) <= 10:
+        raise ValueError("Рейтинг: от 1 до 10 строк.")
     clean = []
     for title in titles:
         if not isinstance(title, str):
@@ -37,10 +37,11 @@ def layout_job(job):
     return {**job, "ratio": ratio, "canvas_ratio": "9:16", "blur_background": True}
 
 
-def write_overlay(path, width, height, titles, current, direction):
+def write_overlay(path, width, height, titles, current, direction, timeline=None):
+    from film_rank_batch import ass_time
     scale = width / 1080
-    font = max(18, round(58 * scale))
     step = min(round(112 * scale), round(height * .47 / len(titles)))
+    font = max(18, min(round(58 * scale), round(step * .70)))
     y0 = round(height * .455)
     x_num = round(width * .065)
     x_title = round(width * .18)
@@ -56,11 +57,13 @@ def write_overlay(path, width, height, titles, current, direction):
     for index, title in enumerate(titles, 1):
         y = y0 + (index - 1) * step
         lines.append(r"Dialogue: 0,0:00:00.00,9:59:59.00,Rank,,0,0,0,,{\an7\pos(" + f"{x_num},{y}" + r")}"+f"{index}.")
-        visible = direction == "all" or (index >= current if direction == "down" else index <= current)
-        if title and visible:
-            # Shrink long names to leave the right margin clear of social UI.
-            fs = min(font, max(round(27*scale), round(width*.66 / max(1, len(title)) * 1.65)))
-            lines.append(r"Dialogue: 0,0:00:00.00,9:59:59.00,Rank,,0,0,0,,{\an7\pos(" + f"{x_title},{y}" + r")\fs" + str(fs) + "}" + title)
+        intervals = timeline or [(0, 35999, current)]
+        for begin, end, rank in intervals:
+            visible = direction == "all" or (index >= rank if direction == "down" else index <= rank)
+            if title and visible:
+                fs = min(font, max(round(23*scale), round(width*.66 / max(1, len(title)) * 1.65)))
+                lines.append(f"Dialogue: 0,{ass_time(begin)},{ass_time(end)},Rank,,0,0,0,," +
+                             r"{\an7\pos(" + f"{x_title},{y}" + r")\fs" + str(fs) + "}" + title)
     path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8-sig")
 
 
@@ -69,7 +72,7 @@ def canvas_filter_factory(job, overlay_path):
 
     def graph(iw, ih, w, h, strength=35):
         fw, fh = film.fit_frame(iw, ih, w, round(h * .42))
-        write_overlay(overlay_path, w, h, titles, current, direction)
+        write_overlay(overlay_path, w, h, titles, current, direction, job.get('_rank_timeline'))
         if job.get("rank_blur", True):
             sigma = max(1, min(80, int(strength)))
             bw, bh = max(2, int(w / 8) * 2), max(2, int(h / 8) * 2)
@@ -103,8 +106,8 @@ def rank_render(job):
         with patch.object(film, "blur_canvas_filter", canvas_filter_factory(job, root / "ranking.ass")), \
              patch.object(film_exports, "publish_final", publish_rank):
             return {**film.render(job), "rank_layout": True}
-    if not isinstance(segments, list) or not 2 <= len(segments) <= 8:
-        raise ValueError("Общий ролик: от 2 до 8 моментов.")
+    if not isinstance(segments, list) or not 2 <= len(segments) <= 10:
+        raise ValueError("Общий ролик: от 2 до 10 моментов.")
     validated = []
     for segment in segments:
         if not isinstance(segment, dict):
@@ -115,6 +118,11 @@ def rank_render(job):
         sub = {**job, "start": start, "end": end, "rank_reveal": segment.get("rank_reveal")}
         ranking_options(sub)
         validated.append(sub)
+    if job.get('rank_batch') is True:
+        from film_rank_batch import can_batch, render_batch
+        if can_batch(job, validated):
+            return render_batch(job, validated, root, canvas_filter_factory, publish_rank)
+        film.progress('Длинный или тяжёлый AI-режим: безопасный рендер по сценам', 0)
     parts = []
     results = []
     base_progress = film.progress
