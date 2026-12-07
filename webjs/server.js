@@ -185,7 +185,7 @@ let FILM_HIGHLIGHTS_JOB = null;
 
 // Plans are persisted by source identity, independently of browser storage.
 // Keep old analysis files intact and recover pre-upgrade results when possible.
-const filmPlanDir=(rank=false)=>path.join(ROOT,'output',rank?'rank_saved_plans':'film_saved_plans');
+const filmPlanDir=(rank=false)=>path.join(ROOT,'output',rank?'rank_comedy_plans_v1':'film_saved_plans');
 function filmPlanSource(payload){
   const input_id=String(payload.input_id||'');
   if(input_id){
@@ -209,6 +209,7 @@ function saveFilmPlan(payload,result){
   const settings={count:payload.count,min_duration:payload.min_duration,max_duration:payload.max_duration,language:payload.language,story_mode:payload.story_mode,story_ending:payload.story_ending,story_topic:payload.story_topic,scene_cuts:payload.scene_cuts};
   const item={source,label:String(payload.source_label||'').slice(0,200),saved_at:Date.now(),settings,result};
   const rank=payload.rank_layout===true;
+  if(rank)Object.assign(settings,{rank_total_seconds:payload.rank_total_seconds,rank_require_mats:payload.rank_require_mats});
   const dir=filmPlanDir(rank);fs.mkdirSync(dir,{recursive:true});
   const file=filmPlanPath(source,rank),tmp=file+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
   try{fs.writeFileSync(tmp,JSON.stringify(item),'utf8');fs.renameSync(tmp,file);}finally{try{fs.unlinkSync(tmp)}catch{}}
@@ -2001,7 +2002,7 @@ except Exception as e:
         const count = Number(payload.count);
         const minDuration = Number(payload.min_duration);
         const maxDuration = Number(payload.max_duration);
-        if (!Number.isInteger(count) || count < 2 || count > 12 ||
+        if (!Number.isInteger(count) || count < (payload.rank_layout===true?1:2) || count > (payload.rank_layout===true?10:12) ||
             !Number.isInteger(minDuration) || minDuration < 8 || minDuration > 90 ||
             !Number.isInteger(maxDuration) || maxDuration < minDuration || maxDuration > 120) {
           return json(res, 400, { error: 'Выбери 2–12 моментов длительностью 8–120 секунд.' });
@@ -2027,10 +2028,15 @@ except Exception as e:
           language: ['ru','en','auto'].includes(payload.language) ? payload.language : 'ru',
           source_label:String(payload.source_label||'').slice(0,200),
         };
-        if(payload.rank_layout===true)analysisPayload.rank_layout=true;
+        if(payload.rank_layout===true){
+          analysisPayload.rank_layout=true;
+          analysisPayload.story_mode='complete';analysisPayload.story_ending='complete';
+          analysisPayload.rank_total_seconds=[60,90,120,180].includes(Number(payload.rank_total_seconds))?Number(payload.rank_total_seconds):90;
+          analysisPayload.rank_require_mats=payload.rank_require_mats!==false;
+        }
         fs.writeFileSync(jobFile,JSON.stringify(analysisPayload),'utf8');
         const log = fs.createWriteStream(logPath, { flags: 'a' });
-        const proc = spawn(PY, [path.join(__dirname, 'film_highlights.py'), jobFile, resultFile], {
+        const proc = spawn(PY, [path.join(__dirname, analysisPayload.rank_layout===true?'film_rank_highlights.py':'film_highlights.py'), jobFile, resultFile], {
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
         });
         proc.stdout.pipe(log);

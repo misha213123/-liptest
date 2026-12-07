@@ -109,11 +109,16 @@ def scene_tracking(source, scenes, timeline, tracker):
 
 
 def can_batch(job, scenes):
+    # Temporal filters must never interpolate between unrelated clips.
+    if str(job.get('fps')) in ('30','60') and job.get('optical_flow') and job.get('render_speed')!='fast':
+        return False
+    if job.get('face_beauty') or job.get('adaptive_ultra_hdr') or job.get('vivid_enabled') or job.get('cinematic_enabled'):
+        return False
     total = sum(scene["end"]-scene["start"] for scene in scenes)
     if job.get("ai_detail_restore") is True and float(job.get("ai_detail_strength", 100)) > 0 and total > 29:
         return False
     model, rife = film.video2x_options(film.video2x_only_settings(job))
-    if (model != "off" or rife > 1) and total > 90:
+    if model != "off" or rife > 1:
         return False
     return total <= 299
 

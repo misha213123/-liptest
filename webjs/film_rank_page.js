@@ -25,8 +25,8 @@ function rankingPage(html) {
     '<div class="grid2"><div><label for="rankDirection">Порядок показа</label><select id="rankDirection"><option value="down">С последнего → 1 · раскрывать снизу</option><option value="up">1 → до последнего · раскрывать сверху</option><option value="all">Показывать все названия</option></select></div>',
     '<div><label for="rankPosition">Место для одиночной сцены</label><input id="rankPosition" type="number" min="1" max="10" value="8"></div></div>',
     '<label class="toggle"><input id="rankCombine" type="checkbox" checked> Объединить выбранные моменты в один MP4 (до 10)</label>',
-    '<label class="toggle"><input id="rankBatch" type="checkbox" checked> Единый проход · сначала собрать нарезку, затем обработать все сцены</label>',
-    '<p class="hint">В едином проходе используется временный файл без потери качества. Для длинного видео и тяжёлых нейросетей автоматически применяется рендер по сценам. Отдельная адаптация цвета на каждую сцену — при выключенном едином проходе.</p>',
+    '<label class="toggle"><input id="rankBatch" type="checkbox"> Единый проход (только совместимые фильтры)</label>',
+    '<p class="hint">Для плавности, ретуши, Vivid и AI программа обрабатывает сцены отдельно, не смешивая кадры соседних моментов. Склейка без повторного сжатия. Единый проход только для совместимых настроек.</p>',
     '<p class="hint">Названия из AI-плана подставляются при пакетном рендере. Для одиночного клипа пустые строки остаются скрытыми. Субтитры по умолчанию в верхнем видео.</p></div>'
   ].join('\n'));
   replace('<option value="9:16">9:16 · Reels / Shorts</option><option value="4:5">4:5 · Instagram</option>', '');
@@ -100,7 +100,7 @@ function rankingPage(html) {
   if(controlsStart<0||frameStart<0||frameEnd<0||videoEnd<8||frameClose<6)throw Error('Missing preview structure');
   html=html.slice(0,controlsStart)+html.slice(frameStart,frameClose)+'\n'+html.slice(controlsStart,frameStart)+html.slice(frameClose);
   replace('Готовые ролики: <strong>output/film_exports</strong>', 'Готовые ролики: <strong>output/rank_exports</strong>');
-  replace("count:Number($('highlightCount').value),","count:Math.max(2,Number($('highlightCount').value)),");
+  replace("count:Number($('highlightCount').value),","count:Number($('highlightCount').value),rank_total_seconds:Number($('rankTotal').value),rank_require_mats:$('rankMats').checked,");
   replace("foundHighlights=data.highlights;selectedHighlight=null;","foundHighlights=data.highlights.slice(0,Number($('highlightCount').value)||8);selectedHighlight=null;");
   replace("$('emptyPreview').textContent='Кадр не создан — смотри ошибку под миниатюрой';", "$('rankMockMessage').textContent='Кадр не создан — смотри ошибку под миниатюрой';");
   replace("function updateBatchButtons(){","function updateBatchButtons(){\n  if($('rankPreviewCount'))refreshRankMiniature();");
@@ -127,6 +127,19 @@ function rankingPage(html) {
     "for(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',refreshRankMiniature);",
     "refreshRankMiniature();"
   ].join('\n'));
+  html=html.replace(/(<select id="storyMode">)[\s\S]*?(<\/select>)/,'$1<option value="complete" selected>Смешные законченные сцены</option>$2');
+  html=html.replace(/(<select id="storyEnding">)[\s\S]*?(<\/select>)/,'$1<option value="complete" selected>Только завершённый диалог</option>$2');
+  html=html.replace(/(<select id="highlightMax">)[\s\S]*?(<\/select>)/,'$1<option value="12">12 с</option><option value="15">15 с</option><option value="20" selected>20 с</option><option value="25">25 с</option><option value="30">30 с</option><option value="45">45 с</option><option value="60">60 с</option>$2');
+  replace('<p id="storyModeHint" class="hint"></p>','<p id="storyModeHint" class="hint"></p><div class="grid2" style="margin-top:12px"><div><label for="rankTotal">Максимальная длина всего ТОП</label><select id="rankTotal"><option value="60">1 минута</option><option value="90" selected>1 минута 30 секунд</option><option value="120">2 минуты</option><option value="180">3 минуты</option></select></div><div style="align-self:end"><label class="toggle"><input id="rankMats" type="checkbox" checked> Только смешные сцены с матом</label></div></div><p class="hint">AI ищет шутку и завершённый ответ. Если подходящих моментов меньше, случайные сцены не добавляются.</p>');
+  replace('Создать сюжетный план','Найти смешные моменты');
+  replace("complete:'Самостоятельные сцены с развязкой, не посреди кульминации.'","complete:'Юмор, мат и завершённый диалог. Без случайных дополнений.'");
+  replace("const analysisFields={","const analysisFields={rankTotal:'rank_total_seconds',rankMats:'rank_require_mats',");
+  html=html.replaceAll('rankPlanUIV1:','rankComedyPlanUIV1:');
+  html=html.replaceAll("key='rankStudio:'+id","key='rankStudio:'+(id==='rankBatch'?'safeBatchV2':id)");
+  replace("    const first=jobs[0]; const segments=jobs.map(({payload})=>({start:payload.start,end:payload.end,rank_reveal:payload.rank_reveal}));","    const first=jobs[0]; const segments=jobs.map(({payload})=>({start:payload.start,end:payload.end,rank_reveal:payload.rank_reveal}));\n    const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);\n    if(total>Number($('rankTotal').value)+.05)return status('renderStatus','Общая длина превышает лимит ТОП. Убери лишние сцены или увеличь лимит.');");
+  replace("foundHighlights=data.highlights.slice(0,Number($('highlightCount').value)||8);selectedHighlight=null;","foundHighlights=data.highlights.slice(0,Number($('highlightCount').value)||8);selectedHighlight=null;");
+  replace("    reason.textContent=h.reason;","    reason.textContent=h.reason+(h.mat_count?' · Мат: '+h.mat_count:'');");
+  replace("    (data.local_count?' Локально дополнено: '+data.local_count+'.':'')+","    (Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+");
   return html;
 }
 module.exports = { rankingPage };
