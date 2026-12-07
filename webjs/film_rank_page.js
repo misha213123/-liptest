@@ -158,6 +158,9 @@ function rankingPage(html) {
   replace("runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)))","runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)),true)");
   replace("runRenderQueue(foundHighlights.slice())","runRenderQueue(foundHighlights.slice(),true)");
   html=html.replace(/(<select id="highlightMin">)[\s\S]*?(<\/select>)/,'$1<option value="4">4 с</option><option value="5">5 с</option><option value="6">6 с</option><option value="8" selected>8 с</option><option value="15">15 с</option><option value="18">18 с</option><option value="30">30 с</option><option value="45">45 с</option><option value="60">60 с</option><option value="90">90 с</option>$2');
+  replace("displayedPlanSource=highlightsSource;displayFilmHighlights(data.result,sourceState());","displayedPlanSource=highlightsSource;displayFilmHighlights(data.result,{});saveMomentSelection();");
+  replace("остальные не помещаются без повторов или обрыва реплики. Попробуй уменьшить минимум или увеличить максимум.","не хватает проверенных смешных сцен. Уменьши минимум, увеличь максимум отдельной сцены или отключи обязательный мат.");
+  replace("' с / '+$('rankTotal').value+' с'","' с · цель '+$('rankTotal').value+' с'");
   return html;
 }
 module.exports = { rankingPage };

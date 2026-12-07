@@ -1721,7 +1721,7 @@ function sameHighlightSource(){return highlightsSource===JSON.stringify(highligh
 function updateBatchButtons(){
   if($('rankPreviewCount'))refreshRankMiniature();
   const valid=sameHighlightSource()&&!highlightSearching;
-  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size+' · '+Math.round([...checkedHighlights].reduce((s,h)=>s+Number(h.end)-Number(h.start),0))+' с / '+$('rankTotal').value+' с';
+  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size+' · '+Math.round([...checkedHighlights].reduce((s,h)=>s+Number(h.end)-Number(h.start),0))+' с · цель '+$('rankTotal').value+' с';
   $('renderSelectedBtn').textContent='Рендер выбранных ('+checkedHighlights.size+')';
   $('renderSelectedBtn').disabled=busy||queueRunning||!valid||!checkedHighlights.size;
   $('renderAllBtn').disabled=busy||queueRunning||!valid||!foundHighlights.length;
@@ -1940,7 +1940,7 @@ function displayFilmHighlights(data,saved={}) {
     ' мин анализа). '+(data.story_mode==='full'?'Локальная нарезка, 0 API-вызовов.':data.cached?'Из кэша, без повторных API-вызовов.':
     'Результат сохранён в кэше. Новых API-вызовов: '+(data.api_calls??'—')+'.')+
     (Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+
-    (data.requested_count&&data.highlights.length<data.requested_count?' Найдено '+data.highlights.length+' из '+data.requested_count+': остальные не помещаются без повторов или обрыва реплики. Попробуй уменьшить минимум или увеличить максимум.':''));
+    (data.requested_count&&data.highlights.length<data.requested_count?' Найдено '+data.highlights.length+' из '+data.requested_count+': не хватает проверенных смешных сцен. Уменьши минимум, увеличь максимум отдельной сцены или отключи обязательный мат.':''));
 }
 function finishFilmHighlightSearch(){
   highlightSearching=false;
@@ -1964,7 +1964,7 @@ async function pollFilmHighlights(){
     finishFilmHighlightSearch();
     if(data.result&&data.result.ok){
       if(sameHighlightSource()){
-        displayedPlanSource=highlightsSource;displayFilmHighlights(data.result,sourceState());
+        displayedPlanSource=highlightsSource;displayFilmHighlights(data.result,{});saveMomentSelection();
         $('highlightsLog').hidden=true;$('highlightsProgress').hidden=true;
         status('savedFilmPlanHint','План сохранён для этого видео.');
         refreshSavedFilmPlans();
