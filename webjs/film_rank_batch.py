@@ -86,6 +86,28 @@ def merge_subtitles(source, scenes, timeline, original_subtitles):
     return subtitles
 
 
+def scene_tracking(source, scenes, timeline, tracker):
+    """Keep the original sampling density and reset tracking at montage cuts."""
+    def track(_source, _start, _duration, width, height, focus="auto"):
+        combined, detected = [], False
+        for scene, (begin, end, _, _) in zip(scenes, timeline):
+            duration = scene["end"]-scene["start"]
+            points = tracker(source, scene["start"], duration, width, height, focus)
+            if points:
+                detected = True
+                points = [(max(0, min(duration, t)), x, y) for t,x,y in points]
+                points = [(begin+(end-begin)*t/duration, x,y) for t,x,y in points]
+                if points[0][0] > begin:
+                    points.insert(0, (begin, *points[0][1:]))
+                if points[-1][0] < end:
+                    points.append((end, *points[-1][1:]))
+            else:
+                points = [(begin, width/2, height/2), (end, width/2, height/2)]
+            combined.extend(points)
+        return combined if detected else []
+    return track
+
+
 def can_batch(job, scenes):
     total = sum(scene["end"]-scene["start"] for scene in scenes)
     if job.get("ai_detail_restore") is True and float(job.get("ai_detail_strength", 100)) > 0 and total > 29:
@@ -112,6 +134,7 @@ def render_batch(job, scenes, root, canvas_factory, publish_rank):
         raise ValueError("В исходнике нет звуковой дорожки для субтитров.")
     original_progress = film.progress
     original_subtitles = film._make_subtitles
+    original_tracker = film._track_centres
     import film_exports
     with tempfile.TemporaryDirectory(prefix="rank_batch_", dir=root) as tmp:
         assembled = Path(tmp) / "assembled.mkv"
@@ -136,6 +159,7 @@ def render_batch(job, scenes, root, canvas_factory, publish_rank):
         with patch.object(film, "authorized_input", lambda _: assembled), \
              patch.object(film, "blur_canvas_filter", canvas_factory(full, root/"ranking.ass")), \
              patch.object(film, "_make_subtitles", merge_subtitles(source, scenes, timeline, original_subtitles)), \
+             patch.object(film, "_track_centres", scene_tracking(source, scenes, timeline, original_tracker)), \
              patch.object(film_exports, "publish_final", publish_rank), \
              patch.object(film, "progress", report):
             result = film.render(full)
