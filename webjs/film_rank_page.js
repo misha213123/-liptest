@@ -1,0 +1,80 @@
+// Separate ranking workspace. Reuse Film Studio controls without editing film.html.
+function rankingPage(html) {
+  function replace(from, to) {
+    if (!html.includes(from)) throw new Error('Ranking Studio: incompatible Film Studio template: '+from.slice(0,80));
+    html = html.replace(from, to);
+  }
+  replace('<title>Фильмы и сериалы — Auto Clipper</title>', '<title>ТОП моментов — Auto Clipper</title>');
+  replace('<h1>Film &amp; Series Studio</h1>', '<h1>TOP Moments Studio</h1>');
+  replace('Фильмы и сериалы → выбор сцены → готовый клип', 'Сцены сверху · рейтинг снизу · отдельная студия');
+  replace('<a href="/film.html" class="current">Фильмы и сериалы</a>', '<a href="/film.html">Фильмы и сериалы</a><a href="/film-rank.html" class="current">ТОП моментов</a>');
+  replace('<h2>2. AI Story Director · режиссёр монтажа</h2>', '<h2>2. AI Story Director · ТОП моментов</h2>');
+  replace('<option value="6" selected>6 лучших</option>', '<option value="6">6 лучших</option><option value="8" selected>8 лучших</option>');
+  replace('<option value="10">10 лучших</option>', '');
+  replace('<option value="12">12 лучших</option>', '');
+  replace('<option value="45" selected>45 с</option>', '<option value="45">45 с</option>');
+  replace('<option value="8">8 с</option>', '<option value="8" selected>8 с</option>');
+  replace('<option value="90" selected>90 с</option>', '<option value="90">90 с</option>');
+  replace('<option value="30">30 с</option>\n              <option value="45">45 с</option>', '<option value="30" selected>30 с</option>\n              <option value="45">45 с</option>');
+  replace('<h2>3. Выбор момента и кадрирование</h2>', '<h2>3. Выбор момента и оформление рейтинга</h2>');
+  replace('<div id="sourceDurationHint"', '<div id="sourceDurationHint"');
+  replace('<p class="hint">Первый вариант модуля использует выбранные тобой таймкоды. Максимум 5 минут на клип.</p>', [
+    '<div class="fieldset" style="margin-top:16px"><h3>Оформление ТОП</h3>',
+    '<p class="hint">Видео сверху, номера и названия снизу. Для очереди названия берутся из найденных сцен; при желании впиши свои по местам от 1 до 8.</p>',
+    '<label for="rankTitles">Названия (по одному на строку, место 1 сверху)</label><textarea id="rankTitles" rows="8" maxlength="400" style="width:100%" placeholder="Место 1&#10;Место 2&#10;..."></textarea>',
+    '<div class="grid2"><div><label for="rankDirection">Порядок показа</label><select id="rankDirection"><option value="down">8 → 1 · раскрывать снизу</option><option value="up">1 → 8 · раскрывать сверху</option><option value="all">Показывать все названия</option></select></div>',
+    '<div><label for="rankPosition">Место для одиночной сцены</label><input id="rankPosition" type="number" min="1" max="8" value="8"></div></div>',
+    '<label class="toggle"><input id="rankCombine" type="checkbox" checked> Объединить выбранные моменты в один MP4 (до 8)</label>',
+    '<p class="hint">Названия из AI-плана подставляются при пакетном рендере. Для одиночного клипа пустые строки остаются скрытыми. Субтитры по умолчанию в верхнем видео.</p></div>'
+  ].join('\n'));
+  replace('<option value="9:16">9:16 · Reels / Shorts</option><option value="4:5">4:5 · Instagram</option>', '');
+  replace('<option value="1:1">1:1 · квадрат</option>', '');
+  replace('<option value="3:4">3:4 · вертикальный</option><option value="2:3">2:3 · вертикальный</option>', '');
+  replace('<option value="4:3">4:3 · классика</option>', '<option value="4:3" selected>4:3 · как в примере</option>');
+  replace('<option value="9:21">9:21 · высокий вертикальный</option>', '');
+  replace('for="ratio">Соотношение', 'for="ratio">Формат верхнего видео');
+  replace('id="blurBackground" type="checkbox"> Размытый фон · удалять чёрные полосы исходника', 'id="blurBackground" type="checkbox" checked> Размытый фон рейтинга (выключить: тёмный фон)');
+  replace('<select id="canvasRatio" disabled><option value="same" selected>Как основной формат</option><option value="9:16">9:16 · Reels / Shorts</option><option value="5:4">5:4</option><option value="4:5">4:5</option><option value="1:1">1:1</option><option value="16:9">16:9</option></select>', '<select id="canvasRatio" disabled><option value="9:16" selected>9:16 · Reels / Shorts</option></select>');
+  replace('id="captionPosition" type="range" min="10" max="95" step="1" value="78"', 'id="captionPosition" type="range" min="10" max="95" step="1" value="35"');
+  replace("const size=Number($('size').value), ratio=$('blurBackground').checked&&$('canvasRatio').value!=='same'?$('canvasRatio').value:$('ratio').value;", "const size=Number($('size').value), ratio='9:16';");
+  replace("return {blur_background:$('blurBackground').checked,canvas_ratio:$('canvasRatio').value==='same'?$('ratio').value:$('canvasRatio').value,letterbox_trim:$('letterboxTrim').value,blur_strength:Number($('blurStrength').value)};", "return {rank_layout:true,rank_blur:$('blurBackground').checked,blur_background:true,canvas_ratio:'9:16',letterbox_trim:$('letterboxTrim').value,blur_strength:Number($('blurStrength').value)};");
+  html=html.replaceAll('filmStudioLastLocalInputV1','rankStudioLastLocalInputV1').replaceAll('filmStudioLastLocalRangeV1','rankStudioLastLocalRangeV1').replaceAll('filmPlanUIV1:','rankPlanUIV1:').replaceAll('filmStudioVisualPresetsV1','rankStudioVisualPresetsV1');
+  replace('function buildRenderPayload(start,end){', [
+    'function rankOptions(items=[]){',
+    "  const manual=$('rankTitles').value.split(/\\r?\\n/).slice(0,8).map(x=>x.trim().slice(0,40));",
+    "  const dir=$('rankDirection').value, count=items.length>1?items.length:Math.max(1,Math.min(8,Number($('rankPosition').value)||1),manual.filter(Boolean).length?manual.length:8);",
+    "  const titles=Array.from({length:count},(_,i)=>manual[i]||'');",
+    "  const positions=items.map((_,i)=>dir==='up'||dir==='all'?i+1:count-i);",
+    "  if(items.length>1)items.forEach((h,i)=>{const rank=positions[i];titles[rank-1]=titles[rank-1]||String(h.title||('Момент '+rank)).slice(0,40)});",
+    "  const current=Math.max(1,Math.min(count,Math.trunc(Number($('rankPosition').value)||1)));",
+    "  return {rank_titles:titles,rank_reveal:current,rank_direction:dir,positions};",
+    '}',
+    'function buildRenderPayload(start,end){'
+  ].join('\n'));
+  replace('...previewImageSettings()\n  };', '...previewImageSettings(), ...rankOptions()\n  };');
+  replace('async function runRenderQueue(items){', 'async function runRenderQueue(items){\n  if(items.length>8)return status("renderStatus","Выбери не более 8 моментов для ТОП.");');
+  replace('const jobs=items.map((h,index)=>({h,payload:{', 'const rank=rankOptions(items);\n  let jobs=items.map((h,index)=>({h,payload:{');
+  replace('export_part:Number(h.part)|| (items.length>1?index+1:0)\n  }}));', [
+    'export_part:Number(h.part)|| (items.length>1?index+1:0),',
+    'rank_titles:rank.rank_titles,rank_direction:rank.rank_direction,rank_reveal:items.length>1?rank.positions[index]:rank.rank_reveal',
+    '  }}));',
+    "  if(jobs.length>1&&$('rankCombine').checked){",
+    "    const first=jobs[0]; const segments=jobs.map(({payload})=>({start:payload.start,end:payload.end,rank_reveal:payload.rank_reveal}));",
+    "    if(first.payload.captions&&first.payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить общий рендер?'))return;",
+    "    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];",
+    "  }"
+  ].join('\n'));
+  replace("refreshFullPresetSelection(fullPresets.auto);", "refreshFullPresetSelection(fullPresets.auto);");
+  replace("document.addEventListener('click',()=>{if(!queueRunning)updateBatchButtons()});", [
+    "for(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',()=>scheduleFilmPreview());",
+    "for(const id of ['rankTitles','rankDirection','rankPosition','rankCombine']){",
+    "  const el=$(id),key='rankStudio:'+id;",
+    "  try{const saved=localStorage.getItem(key);if(saved!==null){if(el.type==='checkbox')el.checked=saved==='true';else el.value=saved}}catch{}",
+    "  el.addEventListener('change',()=>{try{localStorage.setItem(key,el.type==='checkbox'?String(el.checked):el.value)}catch{}});",
+    "}",
+    "$('blurStrength').disabled=false;$('letterboxTrim').disabled=false;",
+    "document.addEventListener('click',()=>{if(!queueRunning)updateBatchButtons()});"
+  ].join('\n'));
+  return html;
+}
+module.exports = { rankingPage };

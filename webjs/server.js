@@ -7,6 +7,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { spawn } = require('child_process');
 const filmDownloads = require('./film_downloads');
+const {rankingPage} = require('./film_rank_page');
 
 const ROOT = path.resolve(__dirname, '..');
 const SESSIONS = path.join(ROOT, 'output', 'sessions');
@@ -1893,7 +1894,7 @@ except Exception as e:
         const outputFile = path.join(directory, id + '.jpg');
         FILM_PREVIEW_BUSY = true;
         fs.writeFileSync(jobFile, JSON.stringify(opts), 'utf8');
-        execFile(PY, [path.join(__dirname, 'film_preview.py'), jobFile, outputFile], {
+        execFile(PY, opts.rank_layout === true ? [path.join(__dirname, 'film_rank.py'), jobFile, outputFile, 'preview'] : [path.join(__dirname, 'film_preview.py'), jobFile, outputFile], {
           timeout: opts.ai_detail_preview === true ? 240000 : 90000,
           maxBuffer: 256 * 1024,
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
@@ -2124,7 +2125,7 @@ except Exception as e:
         const jobFile = path.join(ROOT, 'output', '.film_job_' + stamp + '.json');
         fs.writeFileSync(jobFile, JSON.stringify({ ...payload, id }), 'utf8');
         const out = fs.createWriteStream(logPath, { flags: 'a' });
-        const proc = spawn(PY, [path.join(__dirname, 'film_render.py'), jobFile, resultFile], {
+        const proc = spawn(PY, [path.join(__dirname, payload.rank_layout === true ? 'film_rank.py' : 'film_render.py'), jobFile, resultFile], {
           env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
         });
         proc.stdout.pipe(out, { end: false }); proc.stderr.pipe(out, { end: false });
@@ -3179,11 +3180,14 @@ except Exception as e:
       });
     }
     // inject widget disk ke sidebar semua halaman HTML (tanpa merubah file HTML)
-    let fp = path.join(PUBLIC, p === '/' ? 'index.html' : p);
+    let fp = path.join(PUBLIC, p === '/film-rank.html' ? 'film.html' : p === '/' ? 'index.html' : p);
     if ((p === '/' || /\.html$/.test(p)) && !p.includes('login.html')) {
       getDiskStats().then(st => {
         if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) return json(res, 404, { error: 'not found' });
         let html = fs.readFileSync(fp, 'utf8');
+        if (p === '/film-rank.html') {
+          try { html = rankingPage(html); } catch (error) { return json(res, 500, {error:error.message}); }
+        }
         const widget = st.error ? '' : [
           '<div class="disk-widget px-4 py-3 border-t border-zinc-800/80 text-xs text-zinc-400 bg-zinc-950/40">',
           '  <div class="flex items-center justify-between mb-1.5">',
