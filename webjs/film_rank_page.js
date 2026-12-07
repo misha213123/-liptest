@@ -15,9 +15,8 @@ function rankingPage(html) {
   replace('<option value="45" selected>45 с</option>', '<option value="45">45 с</option>');
   replace('<option value="8">8 с</option>', '<option value="8" selected>8 с</option>');
   replace('<option value="90" selected>90 с</option>', '<option value="90">90 с</option>');
-  replace('<option value="30">30 с</option>\n              <option value="45">45 с</option>', '<option value="30" selected>30 с</option>\n              <option value="45">45 с</option>');
+  replace('<select id="highlightMax">\n              <option value="30">30 с</option>', '<select id="highlightMax">\n              <option value="30" selected>30 с</option>');
   replace('<h2>3. Выбор момента и кадрирование</h2>', '<h2>3. Выбор момента и оформление рейтинга</h2>');
-  replace('<div id="sourceDurationHint"', '<div id="sourceDurationHint"');
   replace('<p class="hint">Первый вариант модуля использует выбранные тобой таймкоды. Максимум 5 минут на клип.</p>', [
     '<div class="fieldset" style="margin-top:16px"><h3>Оформление ТОП</h3>',
     '<p class="hint">Видео сверху, номера и названия снизу. Для очереди названия берутся из найденных сцен; при желании впиши свои по местам от 1 до 8.</p>',
@@ -47,11 +46,19 @@ function rankingPage(html) {
     "  const positions=items.map((_,i)=>dir==='up'||dir==='all'?i+1:count-i);",
     "  if(items.length>1)items.forEach((h,i)=>{const rank=positions[i];titles[rank-1]=titles[rank-1]||String(h.title||('Момент '+rank)).slice(0,40)});",
     "  const current=Math.max(1,Math.min(count,Math.trunc(Number($('rankPosition').value)||1)));",
+    "  if(items.length===1&&!titles[current-1])titles[current-1]=String(items[0].title||$('exportTitle').value||selectedHighlight?.title||'').trim().slice(0,40);",
     "  return {rank_titles:titles,rank_reveal:current,rank_direction:dir,positions};",
+    '}',
+    'function rankPreviewOptions(){',
+    "  const chosen=foundHighlights.filter(h=>checkedHighlights.has(h));",
+    "  const items=chosen.length>0&&chosen.length<=8?chosen:foundHighlights.length<=8?foundHighlights:[];",
+    "  const options=rankOptions(items);const index=items.indexOf(selectedHighlight);",
+    "  if(items.length>1)options.rank_reveal=options.positions[index>=0?index:0];",
+    "  return options;",
     '}',
     'function buildRenderPayload(start,end){'
   ].join('\n'));
-  replace('...previewImageSettings()\n  };', '...previewImageSettings(), ...rankOptions()\n  };');
+  replace('...previewImageSettings()\n  };', '...previewImageSettings(), ...rankPreviewOptions()\n  };');
   replace('async function runRenderQueue(items){', 'async function runRenderQueue(items){\n  if(items.length>8)return status("renderStatus","Выбери не более 8 моментов для ТОП.");');
   replace('const jobs=items.map((h,index)=>({h,payload:{', 'const rank=rankOptions(items);\n  let jobs=items.map((h,index)=>({h,payload:{');
   replace('export_part:Number(h.part)|| (items.length>1?index+1:0)\n  }}));', [
@@ -64,7 +71,9 @@ function rankingPage(html) {
     "    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];",
     "  }"
   ].join('\n'));
-  replace("refreshFullPresetSelection(fullPresets.auto);", "refreshFullPresetSelection(fullPresets.auto);");
+  html=html.replaceAll("fetch('/api/film/plans',","fetch('/api/film/plans?rank=1',").replaceAll("fetch('/api/film/plans?source='","fetch('/api/film/plans?rank=1&source='").replaceAll("fetch('/api/film/exports/open',","fetch('/api/film/exports/open?rank=1',");
+  replace("    ...source,\n    source_label:", "    ...source,rank_layout:true,\n    source_label:");
+  html=html.replaceAll("$('canvasRatio').disabled=$('blurStrength').disabled=$('letterboxTrim').disabled=!$('blurBackground').checked;", "$('canvasRatio').disabled=true;$('blurStrength').disabled=!$('blurBackground').checked;$('letterboxTrim').disabled=false;");
   replace("document.addEventListener('click',()=>{if(!queueRunning)updateBatchButtons()});", [
     "for(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',()=>scheduleFilmPreview());",
     "for(const id of ['rankTitles','rankDirection','rankPosition','rankCombine']){",

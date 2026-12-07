@@ -94,10 +94,15 @@ def rank_render(job):
         raise ValueError("Некорректный ID рендера.")
     root = film.RENDER_DIR / job_id
     root.mkdir(parents=True, exist_ok=True)
+    import film_exports
+    publish = film_exports.publish_final
+    def publish_rank(source, _folder, settings, start, end):
+        return publish(source, film.OUT / "rank_exports", settings, start, end)
     segments = job.get("rank_segments")
     if segments is None:
-        with patch.object(film, "blur_canvas_filter", canvas_filter_factory(job, root / "ranking.ass")):
-            return film.render(job)
+        with patch.object(film, "blur_canvas_filter", canvas_filter_factory(job, root / "ranking.ass")), \
+             patch.object(film_exports, "publish_final", publish_rank):
+            return {**film.render(job), "rank_layout": True}
     if not isinstance(segments, list) or not 2 <= len(segments) <= 8:
         raise ValueError("Общий ролик: от 2 до 8 моментов.")
     validated = []
@@ -110,8 +115,6 @@ def rank_render(job):
         sub = {**job, "start": start, "end": end, "rank_reveal": segment.get("rank_reveal")}
         ranking_options(sub)
         validated.append(sub)
-    import film_exports
-    publish = film_exports.publish_final
     parts = []
     results = []
     base_progress = film.progress
@@ -141,14 +144,16 @@ def rank_render(job):
     info = film.probe(dest)
     expected = sum(film.probe(p)["duration"] for p in parts)
     first = results[0]
-    if (info["width"], info["height"]) != (first["width"], first["height"]) or abs(info["duration"]-expected) > max(1, count*.3):
+    if ((info["width"], info["height"]) != (first["width"], first["height"])
+            or abs(info["duration"]-expected) > max(1, count*.3)
+            or (job.get("fps") in ("30", "60") and abs(info["fps"]-float(job["fps"])) > .5)):
         raise RuntimeError("Общий ролик не прошёл проверку размера кадра или длительности.")
-    name = publish(dest, film.OUT / "film_exports", job, validated[0]["start"], validated[-1]["end"])
+    name = publish_rank(dest, None, job, validated[0]["start"], validated[-1]["end"])
     (root / "export_name.txt").write_text(name, encoding="utf-8")
     base_progress("Рейтинг готов", 100)
     return {**first, "id": job_id, "export_name": name, "size_bytes": dest.stat().st_size,
             "fps": info["fps"], "width": info["width"], "height": info["height"],
-            "captions": sum(r.get("captions", 0) for r in results), "rank_segments": count}
+            "captions": sum(r.get("captions", 0) for r in results), "rank_segments": count, "rank_layout": True}
 
 
 def main():

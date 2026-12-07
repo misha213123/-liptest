@@ -1,0 +1,24 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+const {rankingPage}=require('../webjs/film_rank_page');
+
+test('rank page is isolated and retains Film Studio controls',()=>{
+  const original=fs.readFileSync(path.join(__dirname,'../webjs/public/film.html'),'utf8');
+  const rank=rankingPage(original);
+  assert.match(rank,/TOP Moments Studio/);
+  assert.match(rank,/id="rankTitles"/);
+  assert.match(rank,/id="rankCombine"/);
+  assert.match(rank,/rankStudioVisualPresetsV1/);
+  assert.doesNotMatch(rank,/filmStudioVisualPresetsV1/);
+  assert.match(rank,/rankPlanUIV1/);
+  assert.match(rank,/\/api\/film\/plans\?rank=1/);
+  assert.match(rank,/rank_layout:true/);
+  assert.match(rank,/id="captionPosition"[^>]+value="35"/);
+  for(const id of ['video2xEnabled','vividEnabled','faceBeautyEnabled','captionFont','fps','exportBitrate','renderSpeed','captions'])
+    assert.ok(rank.includes('id="'+id+'"'),id);
+  for(const x of rank.matchAll(/<script>([\s\S]*?)<\/script>/g))new vm.Script(x[1]);
+  assert.doesNotMatch(original,/rankTitles|rankStudioVisualPresetsV1/);
+});

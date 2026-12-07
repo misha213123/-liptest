@@ -186,7 +186,7 @@ let FILM_HIGHLIGHTS_JOB = null;
 
 // Plans are persisted by source identity, independently of browser storage.
 // Keep old analysis files intact and recover pre-upgrade results when possible.
-const filmPlanDir=()=>path.join(ROOT,'output','film_saved_plans');
+const filmPlanDir=(rank=false)=>path.join(ROOT,'output',rank?'rank_saved_plans':'film_saved_plans');
 function filmPlanSource(payload){
   const input_id=String(payload.input_id||'');
   if(input_id){
@@ -198,8 +198,8 @@ function filmPlanSource(payload){
   try{const u=new URL(url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;}catch{return null;}
   return {input_id:'',url,season:String(payload.season||'').slice(0,100),episode:String(payload.episode||'').slice(0,100),voice:String(payload.voice||'').slice(0,100)};
 }
-function filmPlanPath(source){
-  return path.join(filmPlanDir(),crypto.createHash('sha256').update(JSON.stringify(source)).digest('hex')+'.json');
+function filmPlanPath(source,rank=false){
+  return path.join(filmPlanDir(rank),crypto.createHash('sha256').update(JSON.stringify(source)).digest('hex')+'.json');
 }
 function readPlanFile(file){
   try{if(fs.statSync(file).size>4*1024*1024)return null;return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}
@@ -209,21 +209,22 @@ function saveFilmPlan(payload,result){
   if(!source||!result?.ok||!Array.isArray(result.highlights)||!result.highlights.length)return;
   const settings={count:payload.count,min_duration:payload.min_duration,max_duration:payload.max_duration,language:payload.language,story_mode:payload.story_mode,story_ending:payload.story_ending,story_topic:payload.story_topic,scene_cuts:payload.scene_cuts};
   const item={source,label:String(payload.source_label||'').slice(0,200),saved_at:Date.now(),settings,result};
-  const dir=filmPlanDir();fs.mkdirSync(dir,{recursive:true});
-  const file=filmPlanPath(source),tmp=file+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
+  const rank=payload.rank_layout===true;
+  const dir=filmPlanDir(rank);fs.mkdirSync(dir,{recursive:true});
+  const file=filmPlanPath(source,rank),tmp=file+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
   try{fs.writeFileSync(tmp,JSON.stringify(item),'utf8');fs.renameSync(tmp,file);}finally{try{fs.unlinkSync(tmp)}catch{}}
 }
-function filmPlanLibrary(){
+function filmPlanLibrary(rank=false){
   const plans=new Map();
   try{
-    for(const entry of fs.readdirSync(filmPlanDir()).filter(x=>/^[a-f0-9]{64}\.json$/.test(x))){
-      const p=readPlanFile(path.join(filmPlanDir(),entry)),source=p&&filmPlanSource(p.source||{});
+    for(const entry of fs.readdirSync(filmPlanDir(rank)).filter(x=>/^[a-f0-9]{64}\.json$/.test(x))){
+      const p=readPlanFile(path.join(filmPlanDir(rank),entry)),source=p&&filmPlanSource(p.source||{});
       if(!source||!p.result?.ok||!Array.isArray(p.result.highlights))continue;
       plans.set(JSON.stringify(source),p);
     }
   }catch{}
   // Legacy outputs contain input_id but not complete catalog source identity.
-  try{
+  if(!rank)try{
     const files=fs.readdirSync(path.join(ROOT,'output')).filter(x=>/^\.film_highlights_\d+\.json$/.test(x))
       .sort((a,b)=>Number(b.match(/\d+/)[0])-Number(a.match(/\d+/)[0])).slice(0,500);
     for(const name of files){
@@ -615,7 +616,7 @@ const server = http.createServer((req, res) => {
     // Flat published film files: only a single sanitized filename.
     if (p === '/api/film/exports/open' && req.method === 'POST') {
       if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== 'http://'+req.headers.host) || req.headers['sec-fetch-site']==='cross-site') return json(res,403,{error:'Только локальный доступ.'});
-      const dir=path.join(ROOT,'output','film_exports');
+      const dir=path.join(ROOT,'output',u.searchParams.get('rank')==='1'?'rank_exports':'film_exports');
       fs.mkdirSync(dir,{recursive:true});
       if(!isWin)return json(res,400,{error:'Папка: '+dir});
       const child=spawn('explorer.exe',[dir],{detached:true,stdio:'ignore',windowsHide:true});
@@ -628,6 +629,12 @@ const server = http.createServer((req, res) => {
       const name=decodeURIComponent(published[2]);
       if(!name.endsWith('.mp4')||name.startsWith('.')||name!==path.basename(name)||/[\\/:<>"|?*\x00-\x1f]/.test(name))return json(res,400,{error:'Неверное имя.'});
       return sendFile(req,res,path.join(ROOT,'output','film_exports',name),published[1]==='download',name);
+    }
+    const rankPublished=p.match(/^\/rank-exports\/(video|download)\/([^/]+)$/);
+    if(rankPublished && req.method==='GET'){
+      const name=decodeURIComponent(rankPublished[2]);
+      if(!name.endsWith('.mp4')||name.startsWith('.')||name!==path.basename(name)||/[\\/:<>"|?*\x00-\x1f]/.test(name))return json(res,400,{error:'Неверное имя.'});
+      return sendFile(req,res,path.join(ROOT,'output','rank_exports',name),rankPublished[1]==='download',name);
     }
     // --- public routes: video stream & download (tanpa auth) ---
     const mVidPub = p.match(/^\/(video|download)\/([^/]+)\/(.+)$/);
@@ -1958,7 +1965,7 @@ except Exception as e:
     // only after the user clicks Analyze. Separate from the normal clip render.
     if (p === '/api/film/plans' && req.method === 'GET') {
       if(!isLocalRequest(req))return json(res,403,{error:'Local only.'});
-      const items=filmPlanLibrary().sort((a,b)=>b.saved_at-a.saved_at);
+      const items=filmPlanLibrary(u.searchParams.get('rank')==='1').sort((a,b)=>b.saved_at-a.saved_at);
       if(u.searchParams.has('source')){
         let source;try{source=filmPlanSource(JSON.parse(u.searchParams.get('source')))}catch{}
         if(!source)return json(res,400,{error:'Неверный исходник.'});
@@ -2003,7 +2010,7 @@ except Exception as e:
         const id = crypto.randomBytes(6).toString('hex');
         const stamp = Date.now();
         const logPath = path.join(ROOT, 'output', 'film_highlights_' + stamp + '.log');
-        const resultFile = path.join(ROOT, 'output', '.film_highlights_' + stamp + '.json');
+        const resultFile = path.join(ROOT, 'output', (payload.rank_layout===true?'.rank_highlights_':'.film_highlights_') + stamp + '.json');
         const jobFile = path.join(ROOT, 'output', '.film_highlights_job_' + stamp + '.json');
         // Never copy OPENAI_API_KEY into this job file.
         const analysisPayload={
@@ -2021,6 +2028,7 @@ except Exception as e:
           language: ['ru','en','auto'].includes(payload.language) ? payload.language : 'ru',
           source_label:String(payload.source_label||'').slice(0,200),
         };
+        if(payload.rank_layout===true)analysisPayload.rank_layout=true;
         fs.writeFileSync(jobFile,JSON.stringify(analysisPayload),'utf8');
         const log = fs.createWriteStream(logPath, { flags: 'a' });
         const proc = spawn(PY, [path.join(__dirname, 'film_highlights.py'), jobFile, resultFile], {
@@ -2183,8 +2191,9 @@ except Exception as e:
             result.video_url = '/video/film/' + encodeURIComponent(result.id) + '/final.mp4';
             result.download_url = '/download/film/' + encodeURIComponent(result.id) + '/final.mp4';
             if(result.export_name && path.basename(result.export_name)===result.export_name){
-              result.video_url='/film-exports/video/'+encodeURIComponent(result.export_name);
-              result.download_url='/film-exports/download/'+encodeURIComponent(result.export_name);
+              const folder=result.rank_layout===true?'/rank-exports/':'/film-exports/';
+              result.video_url=folder+'video/'+encodeURIComponent(result.export_name);
+              result.download_url=folder+'download/'+encodeURIComponent(result.export_name);
             }
           }
         }
