@@ -2003,7 +2003,7 @@ except Exception as e:
         const minDuration = Number(payload.min_duration);
         const maxDuration = Number(payload.max_duration);
         if (!Number.isInteger(count) || count < (payload.rank_layout===true?1:2) || count > (payload.rank_layout===true?10:12) ||
-            !Number.isInteger(minDuration) || minDuration < 8 || minDuration > 90 ||
+            !Number.isInteger(minDuration) || minDuration < (payload.rank_layout===true?4:8) || minDuration > 90 ||
             !Number.isInteger(maxDuration) || maxDuration < minDuration || maxDuration > 120) {
           return json(res, 400, { error: 'Выбери 2–12 моментов длительностью 8–120 секунд.' });
         }

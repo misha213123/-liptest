@@ -141,6 +141,23 @@ function rankingPage(html) {
   replace("    reason.textContent=h.reason;","    reason.textContent=h.reason+(h.mat_count?' · Мат: '+h.mat_count:'');");
   replace("    (data.local_count?' Локально дополнено: '+data.local_count+'.':'')+","    (Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+");
   replace("  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size;","  $('selectionCount').textContent='Выбрано: '+checkedHighlights.size+' · '+Math.round([...checkedHighlights].reduce((s,h)=>s+Number(h.end)-Number(h.start),0))+' с / '+$('rankTotal').value+' с';");
+  replace("function rankOptions(items=[]){","function rankOptions(items=[],preview=false){");
+  replace("const dir=$('rankDirection').value, count=items.length?items.length:Math.max(1,Math.min(10,Number($('highlightCount').value)||8));","const dir=$('rankDirection').value, count=preview?Math.max(1,Math.min(10,Number($('highlightCount').value)||8)):(items.length||Math.max(1,Math.min(10,Number($('highlightCount').value)||8)));");
+  replace("dir==='up'||dir==='all'?i+1:count-i","dir==='up'||dir==='all'?i+1:items.length-i");
+  replace("const options=rankOptions(items);const index=items.indexOf(selectedHighlight);","const options=rankOptions(items,true);const index=items.indexOf(selectedHighlight);");
+  replace("Math.min(items.length,Number($('rankPosition').value)||items.length)","Math.min(options.rank_titles.length,Number($('rankPosition').value)||options.rank_titles.length)");
+  replace("const rank=rankOptions(items),idx=items.indexOf(selectedHighlight);","const rank=rankOptions(items,true),idx=items.indexOf(selectedHighlight);");
+  replace("Максимальная длина всего ТОП","Целевая длина всего ТОП");
+  replace("AI ищет шутку и завершённый ответ. Если подходящих моментов меньше, случайные сцены не добавляются.","Приоритет — выбранное количество. Если сцены не помещаются, длительность увеличится без обрыва диалогов. Расширенный поиск использует API только с разрешения.");
+  replace("rank_total_seconds:Number($('rankTotal').value),rank_batch:","rank_total_seconds:Math.ceil(total),rank_batch:");
+  replace("if(total>Number($('rankTotal').value)+.05)return status('renderStatus','Общая длина превышает лимит ТОП. Убери лишние сцены или увеличь лимит.');","if(total>Number($('rankTotal').value)+.05&&!confirm('Для '+segments.length+' законченных сцен нужно '+Math.ceil(total)+' с. Цель: '+$('rankTotal').value+' с. Продолжить без обрыва диалогов?'))return;");
+  replace("id=\"rankPreviewPlace\"></select></div></div>","id=\"rankPreviewPlace\"></select></div></div><p id=\"rankReady\" class=\"hint\" role=\"status\"></p>");
+  replace("  $('rankPreviewCount').value=String(n);","  $('rankPreviewCount').value=String(n);\n  $('rankReady').textContent='Найдено: '+foundHighlights.length+' / '+n+' · '+Math.round(foundHighlights.reduce((s,h)=>s+Number(h.end)-Number(h.start),0))+' с. '+(foundHighlights.length<n?'Недостающие места пока пустые.':'');");
+  replace("check.checked=Array.isArray(saved.checked)&&saved.checked.includes(momentKey(h));","check.checked=!Array.isArray(saved.checked)||saved.checked.includes(momentKey(h));");
+  replace("async function runRenderQueue(items){","async function runRenderQueue(items,requireCount=false){\n  if(requireCount&&$('rankCombine').checked&&items.length!==Number($('highlightCount').value))return status('renderStatus','Для выбранного ТОП нужно '+$('highlightCount').value+' сцен. Сейчас выбрано '+items.length+'. Найди недостающие или явно измени количество.');");
+  replace("runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)))","runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)),true)");
+  replace("runRenderQueue(foundHighlights.slice())","runRenderQueue(foundHighlights.slice(),true)");
+  html=html.replace(/(<select id="highlightMin">)[\s\S]*?(<\/select>)/,'$1<option value="4">4 с</option><option value="5">5 с</option><option value="6">6 с</option><option value="8" selected>8 с</option><option value="15">15 с</option><option value="18">18 с</option><option value="30">30 с</option><option value="45">45 с</option><option value="60">60 с</option><option value="90">90 с</option>$2');
   return html;
 }
 module.exports = { rankingPage };

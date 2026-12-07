@@ -46,6 +46,10 @@ class ComedyTests(unittest.TestCase):
         self.assertLessEqual(sum(c["end"]-c["start"] for c in chosen),90)
         self.assertEqual(chosen[-1]["rank"],1)
         self.assertEqual(comedy.choose_budget([],8,90),[])
+        full=comedy.choose_count(clips,8,60,20)
+        self.assertEqual(len(full),8)
+        self.assertEqual(sum(c["end"]-c["start"] for c in full),160)
+        self.assertEqual(len(comedy.choose_count(clips[:3],8,60,20)),3)
 
 if __name__=="__main__":
     unittest.main()

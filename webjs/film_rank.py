@@ -120,7 +120,7 @@ def rank_render(job):
         validated.append(sub)
     limit = job.get('rank_total_seconds')
     if limit is not None:
-        if type(limit) is not int or limit not in (60, 90, 120, 180):
+        if type(limit) is not int or not 1 <= limit <= 1200:
             raise ValueError('Некорректный лимит длительности ТОП.')
         if sum(s['end']-s['start'] for s in validated) > limit+.05:
             raise ValueError('Общая длительность превышает выбранный лимит ТОП.')

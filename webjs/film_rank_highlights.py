@@ -90,7 +90,7 @@ def verify_candidate(raw, units, minimum, maximum, require_mats):
             "payoff":units[punch]["speech_end"],"comedy_version":VERSION}
 
 
-def choose_budget(candidates, count, budget):
+def choose_budget(candidates, count, budget, prefer_short=False):
     """Nonoverlapping ranked clips under a hard total-duration cap."""
     import bisect
     unique={}
@@ -113,11 +113,19 @@ def choose_budget(candidates, count, budget):
             if key not in row or value[0]>row[key][0]:
                 row[key]=value
         dp.append(row)
-    _,indices=max(dp[-1].items(),key=lambda item:(item[0][0],item[1][0],-item[0][1]))[1]
+    _,indices=max(dp[-1].items(),key=lambda item:(item[0][0], -item[0][1] if prefer_short else item[1][0], item[1][0] if prefer_short else -item[0][1]))[1]
     result=sorted((dict(ordered[i]) for i in indices),key=lambda c:(c["score"],c["start"]))
     for i,c in enumerate(result,1):
         c["rank"]=len(result)-i+1
     return result
+
+
+def choose_count(candidates, count, target, maximum):
+    """Prefer exact count within target, otherwise shortest feasible full TOP."""
+    selected=choose_budget(candidates,count,target)
+    if len(selected)==count:
+        return selected
+    return choose_budget(candidates,count,max(target,count*maximum+count),prefer_short=True)
 
 
 def ask_model(client, units, minimum, maximum, require_mats, model):
@@ -160,7 +168,7 @@ def analyse(job):
     minimum,maximum=int(job["min_duration"]),int(job["max_duration"])
     budget=int(job.get("rank_total_seconds",90))
     require_mats=job.get("rank_require_mats",True) is True
-    if not 1<=count<=10 or not 8<=minimum<=maximum<=120 or budget not in (60,90,120,180):
+    if not 1<=count<=10 or not 4<=minimum<=maximum<=120 or budget not in (60,90,120,180):
         raise ValueError("Некорректные ограничения ТОП.")
     language=str(job.get("language","ru"))
     if language not in ("ru","en","auto"):
@@ -205,7 +213,24 @@ def analyse(job):
         for item in raw:
             verified=verify_candidate(item,chunk,minimum,maximum,require_mats)
             if verified:candidates.append(verified)
-    selected=choose_budget(candidates,count,budget)
+    selected=choose_count(candidates,count,budget,maximum)
+    if len(selected)<count:
+        base.progress("Ищу дополнительные короткие законченные шутки",90)
+        for i in range(math.ceil(duration/90)):
+            chunk=[u for u in units if u["speech_end"]>=max(0,i*90-15) and u["speech_start"]<(i+1)*90+15]
+            if not chunk or (require_mats and not any(obscene(u["text"]) for u in chunk)):continue
+            key=hashlib.sha256(json.dumps([VERSION,"focused_v1",model,minimum,maximum,require_mats,chunk],ensure_ascii=False,sort_keys=True).encode()).hexdigest()[:32]
+            path=cache/f"rank_comedy_{key}.json"
+            raw=base.read_json_cache(path,list)
+            if raw is None:
+                if job.get("cache_only") is True:continue
+                raw=ask_model(get_client,chunk,minimum,maximum,require_mats,model)
+                base.write_json_cache(path,raw)
+            for item in raw:
+                verified=verify_candidate(item,chunk,minimum,maximum,require_mats)
+                if verified:candidates.append(verified)
+            selected=choose_count(candidates,count,budget,maximum)
+            if len(selected)==count:break
     if not selected:
         raise RuntimeError("Не нашлось смешных законченных сцен с заданными ограничениями. Увеличь максимум сцены или отключи обязательный мат; случайные отрывки не подставляются.")
     total=sum(c["duration"] for c in selected)
@@ -215,7 +240,7 @@ def analyse(job):
             "story_mode":"complete","title":"ТОП смешных моментов",
             "highlights":selected,"requested_count":count,"local_count":0,
             "rank_total_seconds":budget,"rank_require_mats":require_mats,
-            "total_seconds":round(total,3),"boundary_policy":"comedy_phrase_v1",
+            "total_seconds":round(total,3),"target_exceeded":total>budget,"exact_count":len(selected)==count,"boundary_policy":"comedy_phrase_v1",
             "input_id":str(job.get("input_id") or "")}
 
 

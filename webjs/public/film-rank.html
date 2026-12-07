@@ -303,7 +303,7 @@
         </div>
         <div id="storyTopicWrap" hidden style="margin-top:10px"><label for="storyTopic">Персонаж или конфликт (необязательно)</label><input id="storyTopic" maxlength="160" placeholder="Например, расследование героя"></div>
         <label class="toggle" style="margin-top:10px"><input id="storyCuts" type="checkbox" checked> Учитывать смены кадров локально (без API)</label>
-        <p id="storyModeHint" class="hint"></p><div class="grid2" style="margin-top:12px"><div><label for="rankTotal">Максимальная длина всего ТОП</label><select id="rankTotal"><option value="60">1 минута</option><option value="90" selected>1 минута 30 секунд</option><option value="120">2 минуты</option><option value="180">3 минуты</option></select></div><div style="align-self:end"><label class="toggle"><input id="rankMats" type="checkbox" checked> Только смешные сцены с матом</label></div></div><p class="hint">AI ищет шутку и завершённый ответ. Если подходящих моментов меньше, случайные сцены не добавляются.</p>
+        <p id="storyModeHint" class="hint"></p><div class="grid2" style="margin-top:12px"><div><label for="rankTotal">Целевая длина всего ТОП</label><select id="rankTotal"><option value="60">1 минута</option><option value="90" selected>1 минута 30 секунд</option><option value="120">2 минуты</option><option value="180">3 минуты</option></select></div><div style="align-self:end"><label class="toggle"><input id="rankMats" type="checkbox" checked> Только смешные сцены с матом</label></div></div><p class="hint">Приоритет — выбранное количество. Если сцены не помещаются, длительность увеличится без обрыва диалогов. Расширенный поиск использует API только с разрешения.</p>
         <div class="grid3" style="margin-top:16px">
           <div>
             <label for="highlightCount">Сколько моментов найти</label>
@@ -311,15 +311,7 @@
           </div>
           <div>
             <label for="highlightMin">Минимум секунд</label>
-            <select id="highlightMin">
-              <option value="8" selected>8 с</option>
-              <option value="15">15 с</option>
-              <option value="18">18 с</option>
-              <option value="30">30 с</option>
-              <option value="45">45 с</option>
-              <option value="60">60 с</option>
-              <option value="90">90 с</option>
-            </select>
+            <select id="highlightMin"><option value="4">4 с</option><option value="5">5 с</option><option value="6">6 с</option><option value="8" selected>8 с</option><option value="15">15 с</option><option value="18">18 с</option><option value="30">30 с</option><option value="45">45 с</option><option value="60">60 с</option><option value="90">90 с</option></select>
           </div>
           <div>
             <label for="highlightMax">Максимум секунд</label>
@@ -758,7 +750,7 @@
     <aside>
       <section class="card">
         <div class="preview-titlebar"><h2>Миниатюра ТОП · 9:16</h2><button id="expandPreview" type="button" class="secondary">⛶ На весь экран</button></div>
-        <div class="grid2" style="margin-bottom:10px"><div><label for="rankPreviewCount">Моментов в ролике</label><select id="rankPreviewCount"><option value="1">1 мом.</option><option value="2">2 мом.</option><option value="3">3 мом.</option><option value="4">4 мом.</option><option value="5">5 мом.</option><option value="6">6 мом.</option><option value="7">7 мом.</option><option value="8" selected>8 мом.</option><option value="9">9 мом.</option><option value="10">10 мом.</option></select></div><div><label for="rankPreviewPlace">Показать место</label><select id="rankPreviewPlace"></select></div></div><div class="preview-stage" id="previewStage">
+        <div class="grid2" style="margin-bottom:10px"><div><label for="rankPreviewCount">Моментов в ролике</label><select id="rankPreviewCount"><option value="1">1 мом.</option><option value="2">2 мом.</option><option value="3">3 мом.</option><option value="4">4 мом.</option><option value="5">5 мом.</option><option value="6">6 мом.</option><option value="7">7 мом.</option><option value="8" selected>8 мом.</option><option value="9">9 мом.</option><option value="10">10 мом.</option></select></div><div><label for="rankPreviewPlace">Показать место</label><select id="rankPreviewPlace"></select></div></div><p id="rankReady" class="hint" role="status"></p><div class="preview-stage" id="previewStage">
         <div id="preview" class="preview">
           <div id="emptyPreview" style="position:absolute;inset:0;background:#211c1b"><div id="rankMockMessage" style="height:42%;display:grid;place-items:center;background:linear-gradient(145deg,#47403a,#181719);color:#e2c5ad;text-align:center;padding:10px;font-size:12px">Видео появится после импорта</div><div id="rankMockRows" style="position:absolute;top:45.5%;left:6.5%;right:10%;height:47%;display:flex;flex-direction:column;justify-content:space-between;font-family:Georgia,serif;font-style:italic;color:white"></div></div>
           <img id="previewImage" alt="Кадр с выбранным кадрированием и цветокоррекцией" hidden>
@@ -1934,7 +1926,7 @@ function displayFilmHighlights(data,saved={}) {
     const checkLabel=document.createElement('label');
     checkLabel.className='moment-select';
     const check=document.createElement('input');check.type='checkbox';
-    check.checked=Array.isArray(saved.checked)&&saved.checked.includes(momentKey(h));
+    check.checked=!Array.isArray(saved.checked)||saved.checked.includes(momentKey(h));
     if(check.checked)checkedHighlights.add(h);
     if(saved.selected===momentKey(h)){selectedHighlight=h;card.classList.add('selected');}
     check.onchange=()=>{if(check.checked)checkedHighlights.add(h);else checkedHighlights.delete(h);saveMomentSelection();updateBatchButtons();};
@@ -2045,19 +2037,20 @@ $('cancelHighlightsBtn').onclick=async()=>{
 function refreshRankMiniature(){
   const n=Number($('highlightCount').value)||8,select=$('rankPreviewPlace');
   $('rankPreviewCount').value=String(n);
+  $('rankReady').textContent='Найдено: '+foundHighlights.length+' / '+n+' · '+Math.round(foundHighlights.reduce((s,h)=>s+Number(h.end)-Number(h.start),0))+' с. '+(foundHighlights.length<n?'Недостающие места пока пустые.':'');
   const chosen=foundHighlights.filter(h=>checkedHighlights.has(h)),items=(chosen.length?chosen:foundHighlights).slice(0,n);
-  const rank=rankOptions(items),idx=items.indexOf(selectedHighlight);
+  const rank=rankOptions(items,true),idx=items.indexOf(selectedHighlight);
   const current=idx>=0?rank.positions[idx]:Math.max(1,Math.min(rank.rank_titles.length,Number($('rankPosition').value)||n));
   if(select.options.length!==rank.rank_titles.length){select.replaceChildren(...rank.rank_titles.map((_,i)=>new Option('Место '+(i+1),String(i+1))));}
   select.value=String(current);
   const rows=$('rankMockRows');if(!rows)return;
   rows.replaceChildren(...rank.rank_titles.map((name,i)=>{const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:8px;font-size:'+Math.min(16,100/rank.rank_titles.length+3)+'px;line-height:1.05';const num=document.createElement('span');num.style.cssText='background:#090909;border-radius:4px;padding:2px 6px;min-width:24px;text-align:center';num.textContent=(i+1)+'.';row.append(num);const visible=rank.rank_direction==='all'||(rank.rank_direction==='down'?i+1>=current:i+1<=current);if(name&&visible){const label=document.createElement('span');label.style.cssText='background:#090909;padding:2px 5px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';label.textContent=name;row.append(label)}return row}));
 }
-function rankOptions(items=[]){
+function rankOptions(items=[],preview=false){
   const manual=$('rankTitles').value.split(/\r?\n/).slice(0,10).map(x=>x.trim().slice(0,40));
-  const dir=$('rankDirection').value, count=items.length?items.length:Math.max(1,Math.min(10,Number($('highlightCount').value)||8));
+  const dir=$('rankDirection').value, count=preview?Math.max(1,Math.min(10,Number($('highlightCount').value)||8)):(items.length||Math.max(1,Math.min(10,Number($('highlightCount').value)||8)));
   const titles=Array.from({length:count},(_,i)=>manual[i]||'');
-  const positions=items.map((_,i)=>dir==='up'||dir==='all'?i+1:count-i);
+  const positions=items.map((_,i)=>dir==='up'||dir==='all'?i+1:items.length-i);
   if(items.length)items.forEach((h,i)=>{const rank=positions[i];titles[rank-1]=titles[rank-1]||String(h.title||$('exportTitle').value||('Момент '+rank)).slice(0,40)});
   const current=Math.max(1,Math.min(count,Math.trunc(Number($('rankPosition').value)||1)));
   if(items.length===1&&!titles[current-1])titles[current-1]=String(items[0].title||$('exportTitle').value||selectedHighlight?.title||'').trim().slice(0,40);
@@ -2067,8 +2060,8 @@ function rankPreviewOptions(){
   const chosen=foundHighlights.filter(h=>checkedHighlights.has(h));
   const limit=Number($('highlightCount').value)||8;
   const items=(chosen.length?chosen:foundHighlights).slice(0,limit);
-  const options=rankOptions(items);const index=items.indexOf(selectedHighlight);
-  if(items.length)options.rank_reveal=index>=0?options.positions[index]:Math.max(1,Math.min(items.length,Number($('rankPosition').value)||items.length));
+  const options=rankOptions(items,true);const index=items.indexOf(selectedHighlight);
+  if(items.length)options.rank_reveal=index>=0?options.positions[index]:Math.max(1,Math.min(options.rank_titles.length,Number($('rankPosition').value)||options.rank_titles.length));
   return options;
 }
 function buildRenderPayload(start,end){
@@ -2189,7 +2182,8 @@ async function renderOne(payload,entry,index,total){
     return result;
   }
 }
-async function runRenderQueue(items){
+async function runRenderQueue(items,requireCount=false){
+  if(requireCount&&$('rankCombine').checked&&items.length!==Number($('highlightCount').value))return status('renderStatus','Для выбранного ТОП нужно '+$('highlightCount').value+' сцен. Сейчас выбрано '+items.length+'. Найди недостающие или явно измени количество.');
   if(items.length>10||items.length>Number($("highlightCount").value))return status("renderStatus","Выбери не больше моментов, чем указано в настройке ТОП (1–10).");
   if(busy||queueRunning||!items.length)return;
   if(!uploadedId&&!catalog)return status('renderStatus','Сначала загрузи исходник.');
@@ -2207,9 +2201,9 @@ rank_titles:rank.rank_titles,rank_direction:rank.rank_direction,rank_reveal:item
   if(jobs.length>1&&$('rankCombine').checked){
     const first=jobs[0]; const segments=jobs.map(({payload})=>({start:payload.start,end:payload.end,rank_reveal:payload.rank_reveal}));
     const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);
-    if(total>Number($('rankTotal').value)+.05)return status('renderStatus','Общая длина превышает лимит ТОП. Убери лишние сцены или увеличь лимит.');
+    if(total>Number($('rankTotal').value)+.05&&!confirm('Для '+segments.length+' законченных сцен нужно '+Math.ceil(total)+' с. Цель: '+$('rankTotal').value+' с. Продолжить без обрыва диалогов?'))return;
     if(first.payload.captions&&first.payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить общий рендер?'))return;
-    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,rank_total_seconds:Number($('rankTotal').value),rank_batch:$('rankBatch').checked,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];
+    jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,rank_total_seconds:Math.ceil(total),rank_batch:$('rankBatch').checked,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];
   }
   if(jobs.length>1&&jobs[0].payload.captions&&jobs[0].payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить пакетный рендер?'))return;
   queueRunning=true;queueCancelled=false;busy=true;
@@ -2261,8 +2255,8 @@ $('video2xTest').onclick=()=>{
   if(!$('video2xEnabled').checked)return status('video2xStatus','Сначала включи Video2X.');
   runRenderQueue([{start,end:Math.min(end,start+5),title:'Тест Video2X'}]);
 };
-$('renderSelectedBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)))};
-$('renderAllBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.slice())};
+$('renderSelectedBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.filter(h=>checkedHighlights.has(h)),true)};
+$('renderAllBtn').onclick=()=>{if(sameHighlightSource())runRenderQueue(foundHighlights.slice(),true)};
 const panelNames=['Источник видео','ИИ-анализ и моменты','Кадрирование','Субтитры · 39 / 23','Качество и экспорт','Рендер и готовые ролики'];
 const panels=Array.from(document.querySelectorAll('.studio-main>section'));
 const nav=$('studioNav');
