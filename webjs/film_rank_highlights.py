@@ -64,7 +64,9 @@ def verify_candidate(raw, units, minimum, maximum, require_mats):
     first,last=units[start],units[end]
     if not first["start_safe"] or not last["end_safe"]:
         return None
-    if last["text"].rstrip('»"”’)').endswith(("?", "…")):
+    import re
+    ending=last["text"].rstrip('»"”’)')
+    if ending.endswith(("?", "…", "...", "-", ":", ",")) or re.search(r"(?:^|\s)(?:и|а|но|что|чтобы|потому|если|короче|значит|ну|вот)\W*$", ending, re.I):
         return None
     a,z=first["start"],last["end"]
     if not minimum<=z-a<=maximum:
@@ -172,19 +174,19 @@ def choose_budget(candidates, count, budget, prefer_short=False):
     ordered=sorted(unique.values(),key=lambda x:(x["end"],x["start"]))
     ends=[x["end"] for x in ordered]
     # Sparse DP: state (clip count, ceil duration in seconds) => (score, indices).
-    dp=[{(0,0):(0,())}]
+    dp=[{(0,0):(0,0,())}]
     for i,c in enumerate(ordered):
         row=dp[-1].copy()
         prev=bisect.bisect_right(ends,c["start"]+1e-6,0,i)
         cost=math.ceil(c["end"]-c["start"])
-        for (n,t),(score,idx) in dp[prev].items():
+        for (n,t),(ai,score,idx) in dp[prev].items():
             if n>=count or t+cost>budget:continue
             key=(n+1,t+cost)
-            value=(score+c["score"],idx+(i,))
-            if key not in row or value[0]>row[key][0]:
+            value=(ai+int(c.get("selection_source")!="local"),score+c["score"],idx+(i,))
+            if key not in row or value[:2]>row[key][:2]:
                 row[key]=value
         dp.append(row)
-    _,indices=max(dp[-1].items(),key=lambda item:(item[0][0], -item[0][1] if prefer_short else item[1][0], item[1][0] if prefer_short else -item[0][1]))[1]
+    _,_,indices=max(dp[-1].items(),key=lambda item:(item[0][0],item[1][0],-item[0][1] if prefer_short else item[1][1],item[1][1] if prefer_short else -item[0][1]))[1]
     result=sorted((dict(ordered[i]) for i in indices),key=lambda c:(c["score"],c["start"]))
     for i,c in enumerate(result,1):
         c["rank"]=len(result)-i+1
@@ -194,9 +196,9 @@ def choose_budget(candidates, count, budget, prefer_short=False):
 def choose_count(candidates, count, target, maximum):
     """Prefer exact count within target, otherwise shortest feasible full TOP."""
     selected=choose_budget(candidates,count,target)
-    if len(selected)==count:
-        return selected
-    return choose_budget(candidates,count,max(target,count*maximum+count),prefer_short=True)
+    full=choose_budget(candidates,count,max(target,count*maximum+count),prefer_short=True) if len(selected)<count or any(c.get('selection_source')=='local' for c in selected) else selected
+    quality=lambda clips:(len(clips),sum(c.get('selection_source')!='local' for c in clips))
+    return full if quality(full)>quality(selected) else selected
 
 
 def ask_model(client, units, minimum, maximum, require_mats, model):
