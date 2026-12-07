@@ -1,11 +1,14 @@
 // Separate ranking workspace. Reuse Film Studio controls without editing film.html.
 function rankingPage(html) {
+  // Git for Windows may check out CRLF. Normalize before applying substitutions.
+  html = html.replace(/\r\n?/g, '\n');
   function replace(from, to) {
     if (!html.includes(from)) throw new Error('Ranking Studio: incompatible Film Studio template: '+from.slice(0,80));
     html = html.replace(from, to);
   }
   replace('<title>Фильмы и сериалы — Auto Clipper</title>', '<title>ТОП моментов — Auto Clipper</title>');
   replace('<h1>Film &amp; Series Studio</h1>', '<h1>TOP Moments Studio</h1>');
+  html = html.replace("<h2>Рабочее пространство</h2><a href=\"/film-rank.html\" class=\"button\" style=\"display:flex;width:100%;margin-bottom:12px;box-sizing:border-box\">🏆 ТОП моментов</a><div class=\"studio-nav\" id=\"studioNav\" role=\"tablist\"></div>", "<h2>Рабочее пространство</h2><a href=\"/film.html\" class=\"button secondary\" style=\"display:flex;width:100%;margin-bottom:12px;box-sizing:border-box\">← Обычные фильмы и сериалы</a><div class=\"studio-nav\" id=\"studioNav\" role=\"tablist\"></div>");
   replace('Фильмы и сериалы → выбор сцены → готовый клип', 'Сцены сверху · рейтинг снизу · отдельная студия');
   replace('<a href="/film.html" class="current">Фильмы и сериалы</a>', '<a href="/film.html">Фильмы и сериалы</a><a href="/film-rank.html" class="current">ТОП моментов</a>');
   replace('<h2>2. AI Story Director · режиссёр монтажа</h2>', '<h2>2. AI Story Director · ТОП моментов</h2>');

@@ -8,6 +8,10 @@ const {rankingPage}=require('../webjs/film_rank_page');
 test('rank page is isolated and retains Film Studio controls',()=>{
   const original=fs.readFileSync(path.join(__dirname,'../webjs/public/film.html'),'utf8');
   const rank=rankingPage(original);
+  assert.equal(rankingPage(original.replace(/\r?\n/g,'\r\n')),rank);
+  assert.equal(fs.readFileSync(path.join(__dirname,'../webjs/public/film-rank.html'),'utf8').replace(/\r\n?/g,'\n'),rank);
+  assert.match(original,/href="\/film-rank\.html" class="button"/);
+  assert.match(rank,/href="\/film\.html" class="button secondary"/);
   assert.match(rank,/TOP Moments Studio/);
   assert.match(rank,/id="rankTitles"/);
   assert.match(rank,/id="rankCombine"/);

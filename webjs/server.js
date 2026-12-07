@@ -7,7 +7,6 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { spawn } = require('child_process');
 const filmDownloads = require('./film_downloads');
-const {rankingPage} = require('./film_rank_page');
 
 const ROOT = path.resolve(__dirname, '..');
 const SESSIONS = path.join(ROOT, 'output', 'sessions');
@@ -3189,14 +3188,11 @@ except Exception as e:
       });
     }
     // inject widget disk ke sidebar semua halaman HTML (tanpa merubah file HTML)
-    let fp = path.join(PUBLIC, p === '/film-rank.html' ? 'film.html' : p === '/' ? 'index.html' : p);
+    let fp = path.join(PUBLIC, p === '/' ? 'index.html' : p);
     if ((p === '/' || /\.html$/.test(p)) && !p.includes('login.html')) {
       getDiskStats().then(st => {
         if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) return json(res, 404, { error: 'not found' });
         let html = fs.readFileSync(fp, 'utf8');
-        if (p === '/film-rank.html') {
-          try { html = rankingPage(html); } catch (error) { return json(res, 500, {error:error.message}); }
-        }
         const widget = st.error ? '' : [
           '<div class="disk-widget px-4 py-3 border-t border-zinc-800/80 text-xs text-zinc-400 bg-zinc-950/40">',
           '  <div class="flex items-center justify-between mb-1.5">',
