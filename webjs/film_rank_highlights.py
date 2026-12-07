@@ -20,7 +20,7 @@ def obscene(text):
     return sum(bool(_OBSCENE.fullmatch(w)) for w in _WORD.findall(str(text)))
 
 
-def speech_units(words, duration):
+def speech_units(words, duration, relaxed=False):
     """IDs refer to real word boundaries, not approximate model timestamps."""
     b = Boundaries(words, duration)
     units, current = [], []
@@ -30,7 +30,7 @@ def speech_units(words, duration):
         nxt = duration if last else b.words[i+1][0]
         gap = max(0, nxt-end)
         punctuation = word.rstrip('»"”’)').endswith(('.', '!', '?', '…'))
-        safe = gap >= 1.0 or (punctuation and gap >= .5) or (last and gap >= .35)
+        safe = gap >= (0.7 if relaxed else 1.0) or (punctuation and gap >= (.35 if relaxed else .5)) or (last and gap >= .35)
         # Keep long uninterrupted dialogue readable for the model but never
         # allow an artificial split to be used as a safe cut.
         if safe or last or (end-current[0][0] >= 7 and gap >= 0):
@@ -88,6 +88,77 @@ def verify_candidate(raw, units, minimum, maximum, require_mats):
             "category":"humor","quote":quote[:500],"mat_count":mats,
             "boundary":"phrase_pause","selection_source":"ranked",
             "payoff":units[punch]["speech_end"],"comedy_version":VERSION}
+
+
+def local_comedy_candidates(words, duration, minimum, maximum, require_mats, target):
+    """Offer real, pause-bounded dialogue around profanity, not invented jokes.
+    Local scores are heuristic, not semantic humor ratings.
+    """
+    import re
+    units=speech_units(words,duration,relaxed=True)
+    candidates={}
+    for i,anchor in enumerate(units):
+        mats=obscene(anchor["text"])
+        if not mats and (require_mats or not re.search(r"[!?]",anchor["text"])):
+            continue
+        options=[]
+        for j in range(i,-1,-1):
+            first=units[j]
+            if anchor["speech_end"]-first["start"]>maximum:
+                break
+            if not first["start_safe"]:
+                continue
+            for k in range(i,len(units)):
+                last=units[k]
+                length=last["end"]-first["start"]
+                if length>maximum:
+                    break
+                if length<minimum or not last["end_safe"]:
+                    continue
+                ending=last["text"].rstrip('»"”’)')
+                # A question, unfinished conjunction or filler at the cut is
+                # not a reliable closing line. Prefer a later response.
+                if ending.endswith(("?", "…","...","-",":",",")):
+                    continue
+                if re.search(r"(?:^|\s)(?:и|а|но|что|чтобы|потому|если|короче|значит|ну|вот)\W*$",ending,re.I):
+                    continue
+                if k==i and last["gap"]<1.0:
+                    continue
+                if k>i and last["end"]-anchor["speech_end"]<.65:
+                    continue
+                quote=" ".join(u["text"] for u in units[j:k+1])
+                n=obscene(quote)
+                if require_mats and not n:
+                    continue
+                if len(quote.split())<3:
+                    continue
+                # Favor a compact setup/punch/response, strong pause and
+                # expressive language, without preferring the longest clip.
+                score=round(45+min(12,n*4)+min(6,quote.count("!")+quote.count("?"))+
+                            min(6,last["gap"]*2)+(3 if k>i else 0)-min(6,abs(length-target)*.5))
+                score=max(30,min(74,score))
+                title=" ".join(anchor["text"].split()[:7])[:65] or "Реплика"
+                options.append({"start":first["start"],"end":last["end"],"duration":round(length,3),
+                                "score":score,"title":title,"reason":"Локальный кандидат: реплика и естественная пауза. Проверь юмор и развязку в предпросмотре.",
+                                "category":"dialogue","quote":quote[:500],"mat_count":n,
+                                "boundary":"phrase_pause","selection_source":"local",
+                                "payoff":anchor["speech_end"],"comedy_version":"local_v2"})
+        # Keep alternatives with different cuts so neighboring jokes do not
+        # unnecessarily exclude one another.
+        options.sort(key=lambda c:(-c["score"],abs(c["duration"]-target),c["start"]))
+        for c in options[:4]:
+            key=(c["start"],c["end"])
+            if key not in candidates or c["score"]>candidates[key]["score"]:
+                candidates[key]=c
+    # Cap the search space for long films; preserve chronological coverage
+    # by keeping the strongest candidates per minute first.
+    grouped={}
+    for c in candidates.values():
+        grouped.setdefault(int(c["start"]//60),[]).append(c)
+    shortlist=[]
+    for group in grouped.values():
+        shortlist.extend(sorted(group,key=lambda c:-c["score"])[:8])
+    return sorted(shortlist,key=lambda c:-c["score"])[:160]
 
 
 def choose_budget(candidates, count, budget, prefer_short=False):
@@ -168,6 +239,7 @@ def analyse(job):
     minimum,maximum=int(job["min_duration"]),int(job["max_duration"])
     budget=int(job.get("rank_total_seconds",90))
     require_mats=job.get("rank_require_mats",True) is True
+    allow_local=job.get("rank_fill_local",True) is True
     if not 1<=count<=10 or not 4<=minimum<=maximum<=120 or budget not in (60,90,120,180):
         raise ValueError("Некорректные ограничения ТОП.")
     language=str(job.get("language","ru"))
@@ -207,6 +279,7 @@ def analyse(job):
         path=cache/f"rank_comedy_{key}.json"
         raw=base.read_json_cache(path,list)
         if raw is None:
+            if job.get("cache_only") is True:continue
             base.progress(f"Оцениваю юмор и завершённость диалога: блок {i+1}/{blocks}",58+int(30*i/blocks))
             raw=ask_model(get_client,chunk,minimum,maximum,require_mats,model)
             base.write_json_cache(path,raw)
@@ -216,6 +289,7 @@ def analyse(job):
     selected=choose_count(candidates,count,budget,maximum)
     if len(selected)<count:
         base.progress("Ищу дополнительные короткие законченные шутки",90)
+        fresh_calls=0
         for i in range(math.ceil(duration/90)):
             chunk=[u for u in units if u["speech_end"]>=max(0,i*90-15) and u["speech_start"]<(i+1)*90+15]
             if not chunk or (require_mats and not any(obscene(u["text"]) for u in chunk)):continue
@@ -223,14 +297,26 @@ def analyse(job):
             path=cache/f"rank_comedy_{key}.json"
             raw=base.read_json_cache(path,list)
             if raw is None:
-                if job.get("cache_only") is True:continue
+                if job.get("cache_only") is True or fresh_calls>=6:continue
                 raw=ask_model(get_client,chunk,minimum,maximum,require_mats,model)
+                fresh_calls+=1
                 base.write_json_cache(path,raw)
             for item in raw:
                 verified=verify_candidate(item,chunk,minimum,maximum,require_mats)
                 if verified:candidates.append(verified)
             selected=choose_count(candidates,count,budget,maximum)
             if len(selected)==count:break
+    if len(selected)<count and allow_local:
+        base.progress("Добираю реальные реплики с паузами из расшифровки (без API)",96)
+        ideal=max(4,min(maximum,budget/count))
+        candidates.extend(local_comedy_candidates(words,duration,minimum,maximum,require_mats,ideal))
+        selected=choose_count(candidates,count,budget,maximum)
+        if len(selected)<count:
+            # Length preferences may be relaxed only in the explicitly enabled
+            # fill mode. Never relax the profanity filter or cut inside words.
+            wider=max(maximum, min(30,maximum+8))
+            candidates.extend(local_comedy_candidates(words,duration,4,wider,require_mats,ideal))
+            selected=choose_count(candidates,count,budget,wider)
     if not selected:
         raise RuntimeError("Не нашлось смешных законченных сцен с заданными ограничениями. Увеличь максимум сцены или отключи обязательный мат; случайные отрывки не подставляются.")
     total=sum(c["duration"] for c in selected)
@@ -238,7 +324,8 @@ def analyse(job):
     return {"ok":True,"cached":calls==0,"api_calls":calls,"model":model,
             "source_seconds":duration,"analyzed_seconds":duration,"words":len(words),
             "story_mode":"complete","title":"ТОП смешных моментов",
-            "highlights":selected,"requested_count":count,"local_count":0,
+            "highlights":selected,"requested_count":count,"local_count":sum(c.get("selection_source")=="local" for c in selected),
+            "rank_fill_local":allow_local,
             "rank_total_seconds":budget,"rank_require_mats":require_mats,
             "total_seconds":round(total,3),"target_exceeded":total>budget,"exact_count":len(selected)==count,"boundary_policy":"comedy_phrase_v1",
             "input_id":str(job.get("input_id") or "")}

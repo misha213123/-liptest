@@ -161,6 +161,18 @@ function rankingPage(html) {
   replace("displayedPlanSource=highlightsSource;displayFilmHighlights(data.result,sourceState());","displayedPlanSource=highlightsSource;displayFilmHighlights(data.result,{});saveMomentSelection();");
   replace("остальные не помещаются без повторов или обрыва реплики. Попробуй уменьшить минимум или увеличить максимум.","не хватает проверенных смешных сцен. Уменьши минимум, увеличь максимум отдельной сцены или отключи обязательный мат.");
   replace("' с / '+$('rankTotal').value+' с'","' с · цель '+$('rankTotal').value+' с'");
+  replace("Только смешные сцены с матом","Сцены с матом (приоритет юмора)");
+  replace("Приоритет — выбранное количество. Если сцены не помещаются, длительность увеличится без обрыва диалогов. Расширенный поиск использует API только с разрешения.","Приоритет — выбранное количество. При нехватке AI-сцен можно добрать реплики из расшифровки без API.");
+  replace("</select></div><div style=\"align-self:end\"><label class=\"toggle\"><input id=\"rankMats\" type=\"checkbox\" checked> Сцены с матом (приоритет юмора)</label></div></div>","</select></div><div style=\"align-self:end\"><label class=\"toggle\"><input id=\"rankMats\" type=\"checkbox\" checked> Сцены с матом (приоритет юмора)</label></div></div><label class=\"toggle\" style=\"margin-top:8px\"><input id=\"rankFillLocal\" type=\"checkbox\" checked> Добрать до выбранного количества из расшифровки (без API; при необходимости 4–20/30 с на сцену)</label><p class=\"hint\">Локальные кандидаты содержат реальные реплики и паузы, но юмор нужно проверить вручную. Фильтр мата сохраняется.</p>");
+  replace("rank_require_mats:$('rankMats').checked,","rank_require_mats:$('rankMats').checked,rank_fill_local:$('rankFillLocal').checked,");
+  replace("rankMats:'rank_require_mats',","rankMats:'rank_require_mats',rankFillLocal:'rank_fill_local',");
+  replace("dir==='up'||dir==='all'?i+1:items.length-i","dir==='up'||dir==='all'?i+1:count-i");
+  replace("const index=rankOptions(items).positions.indexOf(rank);","const index=rankOptions(items,true).positions.indexOf(rank);");
+  replace("if(items.length===1&&!titles[current-1])","if(!preview&&items.length===1&&!titles[current-1])");
+  replace("badge.textContent=h.score==null?'По порядку':Math.round(h.score)+'/100';","badge.textContent=h.selection_source==='local'?'Проверить':h.score==null?'По порядку':Math.round(h.score)+'/100';");
+  replace("(Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+","(Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+(data.local_count?' Локальных кандидатов для проверки: '+data.local_count+'.':'')+");
+  replace("не хватает проверенных смешных сцен. Уменьши минимум, увеличь максимум отдельной сцены или отключи обязательный мат.","недостаточно непересекающихся реплик с подходящими границами. Попробуй увеличить максимум сцены или отключить обязательный мат.");
+  replace("const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);","const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);\n    if(items.some(h=>h.selection_source==='local')&&!confirm('В ТОП есть '+items.filter(h=>h.selection_source==='local').length+' локальных кандидатов. Их юмор и завершённость не подтверждены ИИ. Ты проверил сцены в предпросмотре?'))return;");
   return html;
 }
 module.exports = { rankingPage };

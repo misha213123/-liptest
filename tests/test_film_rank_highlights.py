@@ -39,6 +39,19 @@ class ComedyTests(unittest.TestCase):
         self.units[1]["text"]="Конечно."
         self.assertIsNone(comedy.verify_candidate(self.raw,self.units,8,20,True))
         self.assertIsNone(comedy.verify_candidate({**self.raw,"humor":30},self.units,8,20,False))
+    def test_local_fill_exact_count(self):
+        words=[]
+        for i in range(6):
+            start=i*15
+            for j,word in enumerate(["Вот","это","сука","номер!"]):
+                words.append({"start":start+j,"end":start+j+.6,"word":word})
+            for j,word in enumerate(["Да","уж","точно."]):
+                words.append({"start":start+4+j*.7,"end":start+4+j*.7+.4,"word":word})
+        pool=comedy.local_comedy_candidates(words,100,4,12,True,10)
+        chosen=comedy.choose_count(pool,6,60,12)
+        self.assertEqual(len(chosen),6)
+        self.assertTrue(all(c["mat_count"] and c["selection_source"]=="local" for c in chosen))
+        self.assertEqual(comedy.local_comedy_candidates([{"start":0,"end":1,"word":"Привет"}],20,4,12,True,10),[])
     def test_total_and_nonoverlap(self):
         clips=[{"start":i*30,"end":i*30+20,"score":80+i} for i in range(10)]
         chosen=comedy.choose_budget(clips,10,90)

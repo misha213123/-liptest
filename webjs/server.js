@@ -209,7 +209,7 @@ function saveFilmPlan(payload,result){
   const settings={count:payload.count,min_duration:payload.min_duration,max_duration:payload.max_duration,language:payload.language,story_mode:payload.story_mode,story_ending:payload.story_ending,story_topic:payload.story_topic,scene_cuts:payload.scene_cuts};
   const item={source,label:String(payload.source_label||'').slice(0,200),saved_at:Date.now(),settings,result};
   const rank=payload.rank_layout===true;
-  if(rank)Object.assign(settings,{rank_total_seconds:payload.rank_total_seconds,rank_require_mats:payload.rank_require_mats});
+  if(rank)Object.assign(settings,{rank_total_seconds:payload.rank_total_seconds,rank_require_mats:payload.rank_require_mats,rank_fill_local:payload.rank_fill_local});
   const dir=filmPlanDir(rank);fs.mkdirSync(dir,{recursive:true});
   const file=filmPlanPath(source,rank),tmp=file+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
   try{fs.writeFileSync(tmp,JSON.stringify(item),'utf8');fs.renameSync(tmp,file);}finally{try{fs.unlinkSync(tmp)}catch{}}
@@ -2033,6 +2033,7 @@ except Exception as e:
           analysisPayload.story_mode='complete';analysisPayload.story_ending='complete';
           analysisPayload.rank_total_seconds=[60,90,120,180].includes(Number(payload.rank_total_seconds))?Number(payload.rank_total_seconds):90;
           analysisPayload.rank_require_mats=payload.rank_require_mats!==false;
+          analysisPayload.rank_fill_local=payload.rank_fill_local!==false;
         }
         fs.writeFileSync(jobFile,JSON.stringify(analysisPayload),'utf8');
         const log = fs.createWriteStream(logPath, { flags: 'a' });

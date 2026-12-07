@@ -303,7 +303,7 @@
         </div>
         <div id="storyTopicWrap" hidden style="margin-top:10px"><label for="storyTopic">Персонаж или конфликт (необязательно)</label><input id="storyTopic" maxlength="160" placeholder="Например, расследование героя"></div>
         <label class="toggle" style="margin-top:10px"><input id="storyCuts" type="checkbox" checked> Учитывать смены кадров локально (без API)</label>
-        <p id="storyModeHint" class="hint"></p><div class="grid2" style="margin-top:12px"><div><label for="rankTotal">Целевая длина всего ТОП</label><select id="rankTotal"><option value="60">1 минута</option><option value="90" selected>1 минута 30 секунд</option><option value="120">2 минуты</option><option value="180">3 минуты</option></select></div><div style="align-self:end"><label class="toggle"><input id="rankMats" type="checkbox" checked> Только смешные сцены с матом</label></div></div><p class="hint">Приоритет — выбранное количество. Если сцены не помещаются, длительность увеличится без обрыва диалогов. Расширенный поиск использует API только с разрешения.</p>
+        <p id="storyModeHint" class="hint"></p><div class="grid2" style="margin-top:12px"><div><label for="rankTotal">Целевая длина всего ТОП</label><select id="rankTotal"><option value="60">1 минута</option><option value="90" selected>1 минута 30 секунд</option><option value="120">2 минуты</option><option value="180">3 минуты</option></select></div><div style="align-self:end"><label class="toggle"><input id="rankMats" type="checkbox" checked> Сцены с матом (приоритет юмора)</label></div></div><label class="toggle" style="margin-top:8px"><input id="rankFillLocal" type="checkbox" checked> Добрать до выбранного количества из расшифровки (без API; при необходимости 4–20/30 с на сцену)</label><p class="hint">Локальные кандидаты содержат реальные реплики и паузы, но юмор нужно проверить вручную. Фильтр мата сохраняется.</p><p class="hint">Приоритет — выбранное количество. При нехватке AI-сцен можно добрать реплики из расшифровки без API.</p>
         <div class="grid3" style="margin-top:16px">
           <div>
             <label for="highlightCount">Сколько моментов найти</label>
@@ -1765,7 +1765,7 @@ function highlightSourcePayload() {
     voice: uploadedId?'':$('voice').value,
   };
 }
-const analysisFields={rankTotal:'rank_total_seconds',rankMats:'rank_require_mats',highlightCount:'count',highlightMin:'min_duration',highlightMax:'max_duration',speechLanguage:'language',storyMode:'story_mode',storyEnding:'story_ending',storyTopic:'story_topic',storyCuts:'scene_cuts'};
+const analysisFields={rankTotal:'rank_total_seconds',rankMats:'rank_require_mats',rankFillLocal:'rank_fill_local',highlightCount:'count',highlightMin:'min_duration',highlightMax:'max_duration',speechLanguage:'language',storyMode:'story_mode',storyEnding:'story_ending',storyTopic:'story_topic',storyCuts:'scene_cuts'};
 let planLoadSerial=0,displayedPlanSource='';
 function sourceStorageKey(){return 'rankComedyPlanUIV1:'+JSON.stringify(highlightSourcePayload())}
 function sourceState(){
@@ -1906,7 +1906,7 @@ function displayFilmHighlights(data,saved={}) {
     left.append(title,when);
     const badge=document.createElement('span');
     badge.className='hl-score';
-    badge.textContent=h.score==null?'По порядку':Math.round(h.score)+'/100';
+    badge.textContent=h.selection_source==='local'?'Проверить':h.score==null?'По порядку':Math.round(h.score)+'/100';
     head.append(left,badge);
     const reason=document.createElement('p');
     reason.textContent=h.reason+(h.mat_count?' · Мат: '+h.mat_count:'');
@@ -1939,8 +1939,8 @@ function displayFilmHighlights(data,saved={}) {
     ' частей ('+Math.round(data.analyzed_seconds/60)+
     ' мин анализа). '+(data.story_mode==='full'?'Локальная нарезка, 0 API-вызовов.':data.cached?'Из кэша, без повторных API-вызовов.':
     'Результат сохранён в кэше. Новых API-вызовов: '+(data.api_calls??'—')+'.')+
-    (Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+
-    (data.requested_count&&data.highlights.length<data.requested_count?' Найдено '+data.highlights.length+' из '+data.requested_count+': не хватает проверенных смешных сцен. Уменьши минимум, увеличь максимум отдельной сцены или отключи обязательный мат.':''));
+    (Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+(data.local_count?' Локальных кандидатов для проверки: '+data.local_count+'.':'')+
+    (data.requested_count&&data.highlights.length<data.requested_count?' Найдено '+data.highlights.length+' из '+data.requested_count+': недостаточно непересекающихся реплик с подходящими границами. Попробуй увеличить максимум сцены или отключить обязательный мат.':''));
 }
 function finishFilmHighlightSearch(){
   highlightSearching=false;
@@ -1986,7 +1986,7 @@ $('findHighlightsBtn').onclick=async()=>{
   const payload={
     ...source,rank_layout:true,
     source_label:sourceState().label||(catalog?.title||''),
-    count:Number($('highlightCount').value),rank_total_seconds:Number($('rankTotal').value),rank_require_mats:$('rankMats').checked,
+    count:Number($('highlightCount').value),rank_total_seconds:Number($('rankTotal').value),rank_require_mats:$('rankMats').checked,rank_fill_local:$('rankFillLocal').checked,
     min_duration:Number($('highlightMin').value),
     max_duration:Number($('highlightMax').value),
     language:$('speechLanguage').value,
@@ -2050,10 +2050,10 @@ function rankOptions(items=[],preview=false){
   const manual=$('rankTitles').value.split(/\r?\n/).slice(0,10).map(x=>x.trim().slice(0,40));
   const dir=$('rankDirection').value, count=preview?Math.max(1,Math.min(10,Number($('highlightCount').value)||8)):(items.length||Math.max(1,Math.min(10,Number($('highlightCount').value)||8)));
   const titles=Array.from({length:count},(_,i)=>manual[i]||'');
-  const positions=items.map((_,i)=>dir==='up'||dir==='all'?i+1:items.length-i);
+  const positions=items.map((_,i)=>dir==='up'||dir==='all'?i+1:count-i);
   if(items.length)items.forEach((h,i)=>{const rank=positions[i];titles[rank-1]=titles[rank-1]||String(h.title||$('exportTitle').value||('Момент '+rank)).slice(0,40)});
   const current=Math.max(1,Math.min(count,Math.trunc(Number($('rankPosition').value)||1)));
-  if(items.length===1&&!titles[current-1])titles[current-1]=String(items[0].title||$('exportTitle').value||selectedHighlight?.title||'').trim().slice(0,40);
+  if(!preview&&items.length===1&&!titles[current-1])titles[current-1]=String(items[0].title||$('exportTitle').value||selectedHighlight?.title||'').trim().slice(0,40);
   return {rank_titles:titles,rank_reveal:current,rank_direction:dir,positions};
 }
 function rankPreviewOptions(){
@@ -2201,6 +2201,7 @@ rank_titles:rank.rank_titles,rank_direction:rank.rank_direction,rank_reveal:item
   if(jobs.length>1&&$('rankCombine').checked){
     const first=jobs[0]; const segments=jobs.map(({payload})=>({start:payload.start,end:payload.end,rank_reveal:payload.rank_reveal}));
     const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);
+    if(items.some(h=>h.selection_source==='local')&&!confirm('В ТОП есть '+items.filter(h=>h.selection_source==='local').length+' локальных кандидатов. Их юмор и завершённость не подтверждены ИИ. Ты проверил сцены в предпросмотре?'))return;
     if(total>Number($('rankTotal').value)+.05&&!confirm('Для '+segments.length+' законченных сцен нужно '+Math.ceil(total)+' с. Цель: '+$('rankTotal').value+' с. Продолжить без обрыва диалогов?'))return;
     if(first.payload.captions&&first.payload.speech_engine!=='local'&&!confirm('Для субтитров выбран платный OpenAI. Продолжить общий рендер?'))return;
     jobs=[{h:{...first.h,title:'ТОП '+segments.length+' моментов'},payload:{...first.payload,rank_segments:segments,rank_total_seconds:Math.ceil(total),rank_batch:$('rankBatch').checked,export_title:'ТОП '+segments.length+' моментов',export_part:0}}];
@@ -2426,7 +2427,7 @@ refreshSavedFilmPlans();
 if(uploadedId)loadSavedFilmPlan();
 $('rankPreviewCount').onchange=()=>{$('highlightCount').value=$('rankPreviewCount').value;$('highlightCount').dispatchEvent(new Event('change'));};
 $('highlightCount').addEventListener('change',()=>{$('rankPosition').value=String(Math.min(Number($('rankPosition').value)||1,Number($('highlightCount').value)||8));refreshRankMiniature();scheduleFilmPreview();});
-$('rankPreviewPlace').onchange=()=>{const rank=Number($('rankPreviewPlace').value);$('rankPosition').value=String(rank);const chosen=foundHighlights.filter(h=>checkedHighlights.has(h)),items=(chosen.length?chosen:foundHighlights).slice(0,Number($('highlightCount').value)||8);const index=rankOptions(items).positions.indexOf(rank);if(index>=0)chooseFilmHighlight(items[index],null);else {selectedHighlight=null;scheduleFilmPreview();}refreshRankMiniature();};
+$('rankPreviewPlace').onchange=()=>{const rank=Number($('rankPreviewPlace').value);$('rankPosition').value=String(rank);const chosen=foundHighlights.filter(h=>checkedHighlights.has(h)),items=(chosen.length?chosen:foundHighlights).slice(0,Number($('highlightCount').value)||8);const index=rankOptions(items,true).positions.indexOf(rank);if(index>=0)chooseFilmHighlight(items[index],null);else {selectedHighlight=null;scheduleFilmPreview();}refreshRankMiniature();};
 $('highlightsList').addEventListener('change',()=>{refreshRankMiniature();scheduleFilmPreview()});
 for(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',refreshRankMiniature);
 refreshRankMiniature();
