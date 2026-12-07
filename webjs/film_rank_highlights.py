@@ -12,6 +12,7 @@ from pathlib import Path
 import film_highlights as base
 from film_captions import _OBSCENE, _WORD
 from film_story import Boundaries
+from film_rank_titles import one_word
 
 VERSION = "comedy_v1"
 
@@ -81,7 +82,7 @@ def verify_candidate(raw, units, minimum, maximum, require_mats):
     mats=obscene(quote)
     if require_mats and not mats:
         return None
-    title=" ".join(str(raw.get("title","")).split())[:65]
+    title=one_word(raw.get("title",""))
     reason=" ".join(str(raw.get("reason","")).split())[:220]
     if not title or not reason:
         return None
@@ -139,7 +140,7 @@ def local_comedy_candidates(words, duration, minimum, maximum, require_mats, tar
                 score=round(45+min(12,n*4)+min(6,quote.count("!")+quote.count("?"))+
                             min(6,last["gap"]*2)+(3 if k>i else 0)-min(6,abs(length-target)*.5))
                 score=max(30,min(74,score))
-                title=" ".join(anchor["text"].split()[:7])[:65] or "Реплика"
+                title=one_word(anchor["text"]) or "Реплика"
                 options.append({"start":first["start"],"end":last["end"],"duration":round(length,3),
                                 "score":score,"title":title,"reason":"Локальный кандидат: реплика и естественная пауза. Проверь юмор и развязку в предпросмотре.",
                                 "category":"dialogue","quote":quote[:500],"mat_count":n,
@@ -217,8 +218,9 @@ def ask_model(client, units, minimum, maximum, require_mats, model):
         "Выбирай самые короткие законченные сцены, не растягивай до максимума. "
         "Если сцена длиннее лимита или юмор не очевиден, пропусти. "
         "Не добирай случайные моменты. Не больше 12 кандидатов. "
+        "Название title — строго ОДНО выразительное слово (предмет, персонаж или суть шутки), например Парашют, Дупло, Заправщики. Не фраза, без номера и кавычек. "
         "Ответ JSON {\"clips\":[{\"first\":1,\"punch\":3,\"last\":4,\"humor\":90,"
-        "\"complete\":true,\"title\":\"короткий заголовок\",\"reason\":\"почему смешно и чем закончилась сцена\"}]}. "
+        "\"complete\":true,\"title\":\"Парашют\",\"reason\":\"почему смешно и чем закончилась сцена\"}]}. "
         "humor — оценка именно юмора 0–100; выдавай только >=75."
     )
     payload={"minimum_seconds":minimum,"maximum_seconds":maximum,

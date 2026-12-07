@@ -16,7 +16,8 @@ def load(name,path):
 
 story=load("rank_story_test",ROOT/"webjs/film_story.py")
 captions=types.SimpleNamespace(_OBSCENE=re.compile(r"бля(?:ть)?|сука",re.I),_WORD=re.compile(r"[а-яё]+",re.I))
-with patch.dict(sys.modules,{"film_highlights":types.SimpleNamespace(),"film_captions":captions,"film_story":story}):
+titles=load("rank_titles_test",ROOT/"webjs/film_rank_titles.py")
+with patch.dict(sys.modules,{"film_highlights":types.SimpleNamespace(),"film_captions":captions,"film_story":story,"film_rank_titles":titles}):
     comedy=load("rank_comedy_test",ROOT/"webjs/film_rank_highlights.py")
 
 class ComedyTests(unittest.TestCase):
@@ -26,6 +27,10 @@ class ComedyTests(unittest.TestCase):
             {"id":2,"start":3,"end":7,"speech_end":6.5,"gap":.6,"start_safe":True,"end_safe":True,"text":"Блять, конечно!"},
             {"id":3,"start":7,"end":11,"speech_end":10.4,"gap":1.3,"start_safe":True,"end_safe":True,"text":"Вот это ответ."}]
         self.raw={"first":1,"punch":2,"last":3,"humor":90,"complete":True,"title":"Шутка","reason":"Есть ответ."}
+    def test_single_word_title(self):
+        self.assertEqual(titles.one_word("Золотой парашют"),"Парашют")
+        self.assertEqual(titles.one_word("Дупло большое",manual=True),"Дупло")
+        self.assertEqual(comedy.verify_candidate({**self.raw,"title":"Золотой парашют"},self.units,8,20,True)["title"],"Парашют")
     def test_completed_joke(self):
         c=comedy.verify_candidate(self.raw,self.units,8,20,True)
         self.assertEqual(c["end"],11)

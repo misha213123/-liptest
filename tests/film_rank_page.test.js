@@ -25,7 +25,7 @@ test('rank page is isolated and retains Film Studio controls',()=>{
   assert.ok(rank.indexOf('id="preview" class="preview"') < rank.indexOf('<div class="preview-compare-controls">'));
   assert.match(rank,/rankStudioVisualPresetsV1/);
   assert.doesNotMatch(rank,/filmStudioVisualPresetsV1/);
-  assert.match(rank,/rankPlanUIV1/);
+  assert.match(rank,/rankComedyPlanUIV1/);
   assert.match(rank,/\/api\/film\/plans\?rank=1/);
   assert.match(rank,/rank_layout:true/);
   assert.match(rank,/id="captionPosition"[^>]+value="35"/);
@@ -33,4 +33,15 @@ test('rank page is isolated and retains Film Studio controls',()=>{
     assert.ok(rank.includes('id="'+id+'"'),id);
   for(const x of rank.matchAll(/<script>([\s\S]*?)<\/script>/g))new vm.Script(x[1]);
   assert.doesNotMatch(original,/rankTitles|rankStudioVisualPresetsV1/);
+});
+
+test('TOP rank labels are one word for cached and manual titles',()=>{
+  const rank=rankingPage(fs.readFileSync(path.join(__dirname,'../webjs/public/film.html'),'utf8'));
+  const start=rank.indexOf('function rankOneWord('),end=rank.indexOf('function rankPreviewOptions(');
+  const scope={ $:id=>({value:({rankTitles:'',rankDirection:'down',highlightCount:'2',rankPosition:'2',exportTitle:''})[id]}),selectedHighlight:null };
+  const labels=vm.runInNewContext(rank.slice(start,end)+'\n({rankOneWord,rankOptions})',scope);
+  assert.equal(labels.rankOneWord('Золотой парашют'),'Парашют');
+  assert.equal(labels.rankOneWord('Дупло большое',true),'Дупло');
+  assert.equal(labels.rankOneWord(''),'');
+  assert.equal(labels.rankOptions([{title:'Золотой парашют'},{title:'Новый директор'}],true).rank_titles.join(','),'Директор,Парашют');
 });

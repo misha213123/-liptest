@@ -173,6 +173,14 @@ function rankingPage(html) {
   replace("(Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+","(Number.isFinite(data.total_seconds)?' Общая длительность: '+Math.round(data.total_seconds)+' с.':'')+(data.local_count?' Локальных кандидатов для проверки: '+data.local_count+'.':'')+");
   replace("не хватает проверенных смешных сцен. Уменьши минимум, увеличь максимум отдельной сцены или отключи обязательный мат.","недостаточно непересекающихся реплик с подходящими границами. Попробуй увеличить максимум сцены или отключить обязательный мат.");
   replace("const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);","const total=segments.reduce((sum,s)=>sum+s.end-s.start,0);\n    if(items.some(h=>h.selection_source==='local')&&!confirm('В ТОП есть '+items.filter(h=>h.selection_source==='local').length+' локальных кандидатов. Их юмор и завершённость не подтверждены ИИ. Ты проверил сцены в предпросмотре?'))return;");
+  replace("Названия (по одному на строку, место 1 сверху)","Названия: одно слово на место (каждое с новой строки)");
+  replace("placeholder=\"Место 1&#10;Место 2&#10;...\"","placeholder=\"Парашют&#10;Дупло&#10;Заправщики\"");
+  replace("Для очереди названия берутся из найденных сцен; при желании впиши свои по местам от 1 до 10.","ИИ автоматически подбирает одно слово на сцену. Можно вписать свои слова по местам от 1 до 10.");
+  replace("function rankOptions(items=[],preview=false){","function rankOneWord(value,manual=false){\n  const words=String(value||'').match(/[A-Za-zА-Яа-яЁё]+(?:-[A-Za-zА-Яа-яЁё]+)*/g)||[];\n  if(!words.length)return '';\n  const stop=new Set('это вот такой такая такое просто очень когда потом который которая вообще конечно момент реплика'.split(' '));\n  const useful=words.filter(w=>!stop.has(w.toLowerCase()));\n  const word=manual?words[0]:(useful.length?useful:words).reduce((a,b)=>a.length>b.length?a:b);\n  return (word[0].toUpperCase()+word.slice(1)).slice(0,24).replace(/-+$/,'');\n}\nfunction rankOptions(items=[],preview=false){");
+  replace(".map(x=>x.trim().slice(0,40));",".map(x=>rankOneWord(x,true));");
+  replace("String(h.title||$('exportTitle').value||('Момент '+rank)).slice(0,40)","rankOneWord(h.title||$('exportTitle').value)||'Момент'");
+  replace("String(items[0].title||$('exportTitle').value||selectedHighlight?.title||'').trim().slice(0,40)","rankOneWord(items[0].title||$('exportTitle').value||selectedHighlight?.title||'')||'Момент'");
+  replace("for(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',refreshRankMiniature);","$('rankTitles').addEventListener('change',()=>{$('rankTitles').value=$('rankTitles').value.split(/\\r?\\n/).slice(0,10).map(x=>rankOneWord(x,true)).join('\\n');});\nfor(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',refreshRankMiniature);");
   return html;
 }
 module.exports = { rankingPage };

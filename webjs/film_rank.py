@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import film_render as film
+from film_rank_titles import one_word
 
 
 def ranking_options(job):
@@ -20,7 +21,7 @@ def ranking_options(job):
         if not isinstance(title, str):
             raise ValueError("Некорректное название рейтинга.")
         # ASS control tags and control characters must never reach libass.
-        clean.append(re.sub(r"[\\{}\x00-\x1f\x7f]", " ", title).strip()[:40])
+        clean.append(one_word(re.sub(r"[\\{}\x00-\x1f\x7f]", " ", title)))
     current = job.get("rank_reveal", len(clean))
     if type(current) is not int or not 1 <= current <= len(clean):
         raise ValueError("Некорректный номер рейтинга.")

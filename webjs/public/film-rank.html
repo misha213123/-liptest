@@ -346,8 +346,8 @@
           <div id="sourceDurationHint" class="hint" style="grid-column:1/-1">Длительность будет определена после импорта.</div>
         </div>
         <div class="fieldset" style="margin-top:16px"><h3>Оформление ТОП</h3>
-<p class="hint">Видео сверху, номера и названия снизу. Для очереди названия берутся из найденных сцен; при желании впиши свои по местам от 1 до 10.</p>
-<label for="rankTitles">Названия (по одному на строку, место 1 сверху)</label><textarea id="rankTitles" rows="10" maxlength="410" style="width:100%" placeholder="Место 1&#10;Место 2&#10;..."></textarea>
+<p class="hint">Видео сверху, номера и названия снизу. ИИ автоматически подбирает одно слово на сцену. Можно вписать свои слова по местам от 1 до 10.</p>
+<label for="rankTitles">Названия: одно слово на место (каждое с новой строки)</label><textarea id="rankTitles" rows="10" maxlength="410" style="width:100%" placeholder="Парашют&#10;Дупло&#10;Заправщики"></textarea>
 <div class="grid2"><div><label for="rankDirection">Порядок показа</label><select id="rankDirection"><option value="down">С последнего → 1 · раскрывать снизу</option><option value="up">1 → до последнего · раскрывать сверху</option><option value="all">Показывать все названия</option></select></div>
 <div><label for="rankPosition">Место для одиночной сцены</label><input id="rankPosition" type="number" min="1" max="10" value="8"></div></div>
 <label class="toggle"><input id="rankCombine" type="checkbox" checked> Объединить выбранные моменты в один MP4 (до 10)</label>
@@ -2046,14 +2046,22 @@ function refreshRankMiniature(){
   const rows=$('rankMockRows');if(!rows)return;
   rows.replaceChildren(...rank.rank_titles.map((name,i)=>{const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:8px;font-size:'+Math.min(16,100/rank.rank_titles.length+3)+'px;line-height:1.05';const num=document.createElement('span');num.style.cssText='background:#090909;border-radius:4px;padding:2px 6px;min-width:24px;text-align:center';num.textContent=(i+1)+'.';row.append(num);const visible=rank.rank_direction==='all'||(rank.rank_direction==='down'?i+1>=current:i+1<=current);if(name&&visible){const label=document.createElement('span');label.style.cssText='background:#090909;padding:2px 5px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';label.textContent=name;row.append(label)}return row}));
 }
+function rankOneWord(value,manual=false){
+  const words=String(value||'').match(/[A-Za-zА-Яа-яЁё]+(?:-[A-Za-zА-Яа-яЁё]+)*/g)||[];
+  if(!words.length)return '';
+  const stop=new Set('это вот такой такая такое просто очень когда потом который которая вообще конечно момент реплика'.split(' '));
+  const useful=words.filter(w=>!stop.has(w.toLowerCase()));
+  const word=manual?words[0]:(useful.length?useful:words).reduce((a,b)=>a.length>b.length?a:b);
+  return (word[0].toUpperCase()+word.slice(1)).slice(0,24).replace(/-+$/,'');
+}
 function rankOptions(items=[],preview=false){
-  const manual=$('rankTitles').value.split(/\r?\n/).slice(0,10).map(x=>x.trim().slice(0,40));
+  const manual=$('rankTitles').value.split(/\r?\n/).slice(0,10).map(x=>rankOneWord(x,true));
   const dir=$('rankDirection').value, count=preview?Math.max(1,Math.min(10,Number($('highlightCount').value)||8)):(items.length||Math.max(1,Math.min(10,Number($('highlightCount').value)||8)));
   const titles=Array.from({length:count},(_,i)=>manual[i]||'');
   const positions=items.map((_,i)=>dir==='up'||dir==='all'?i+1:count-i);
-  if(items.length)items.forEach((h,i)=>{const rank=positions[i];titles[rank-1]=titles[rank-1]||String(h.title||$('exportTitle').value||('Момент '+rank)).slice(0,40)});
+  if(items.length)items.forEach((h,i)=>{const rank=positions[i];titles[rank-1]=titles[rank-1]||rankOneWord(h.title||$('exportTitle').value)||'Момент'});
   const current=Math.max(1,Math.min(count,Math.trunc(Number($('rankPosition').value)||1)));
-  if(!preview&&items.length===1&&!titles[current-1])titles[current-1]=String(items[0].title||$('exportTitle').value||selectedHighlight?.title||'').trim().slice(0,40);
+  if(!preview&&items.length===1&&!titles[current-1])titles[current-1]=rankOneWord(items[0].title||$('exportTitle').value||selectedHighlight?.title||'')||'Момент';
   return {rank_titles:titles,rank_reveal:current,rank_direction:dir,positions};
 }
 function rankPreviewOptions(){
@@ -2429,6 +2437,7 @@ $('rankPreviewCount').onchange=()=>{$('highlightCount').value=$('rankPreviewCoun
 $('highlightCount').addEventListener('change',()=>{$('rankPosition').value=String(Math.min(Number($('rankPosition').value)||1,Number($('highlightCount').value)||8));refreshRankMiniature();scheduleFilmPreview();});
 $('rankPreviewPlace').onchange=()=>{const rank=Number($('rankPreviewPlace').value);$('rankPosition').value=String(rank);const chosen=foundHighlights.filter(h=>checkedHighlights.has(h)),items=(chosen.length?chosen:foundHighlights).slice(0,Number($('highlightCount').value)||8);const index=rankOptions(items,true).positions.indexOf(rank);if(index>=0)chooseFilmHighlight(items[index],null);else {selectedHighlight=null;scheduleFilmPreview();}refreshRankMiniature();};
 $('highlightsList').addEventListener('change',()=>{refreshRankMiniature();scheduleFilmPreview()});
+$('rankTitles').addEventListener('change',()=>{$('rankTitles').value=$('rankTitles').value.split(/\r?\n/).slice(0,10).map(x=>rankOneWord(x,true)).join('\n');});
 for(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',refreshRankMiniature);
 refreshRankMiniature();
 for(const id of ['rankTitles','rankDirection','rankPosition'])$(id).addEventListener('change',()=>scheduleFilmPreview());
